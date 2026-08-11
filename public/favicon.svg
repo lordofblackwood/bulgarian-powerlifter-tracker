@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Barbell">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#0b0f14" />
+  <g fill="none" stroke="#c8ff43" stroke-linecap="round" stroke-width="5">
+    <path d="M13 32h38" />
+    <path d="M18 23v18" />
+    <path d="M24 26v12" />
+    <path d="M40 26v12" />
+    <path d="M46 23v18" />
+  </g>
+</svg>
