@@ -9,6 +9,11 @@ const LIFT_LABELS: LiftRecord<string> = {
   deadlift: 'Deadlift',
 }
 
+const LIFT_PLACEHOLDERS: Record<Unit, LiftRecord<string>> = {
+  lb: { squat: '315', bench: '225', deadlift: '405' },
+  kg: { squat: '140', bench: '100', deadlift: '180' },
+}
+
 const WEEKDAY_LABELS: Record<Weekday, string> = {
   monday: 'Monday',
   tuesday: 'Tuesday',
@@ -259,7 +264,7 @@ export function SetupScreen({ draft, estimates, onChange, onGenerate }: SetupScr
                         inputMode="decimal"
                         min="0"
                         onChange={(event) => updateLift(lift, { weight: event.target.value })}
-                        placeholder={lift === 'squat' ? '315' : lift === 'bench' ? '225' : '405'}
+                        placeholder={LIFT_PLACEHOLDERS[draft.unit][lift]}
                         step="any"
                         type="number"
                         value={bestSet.weight}
@@ -274,7 +279,7 @@ export function SetupScreen({ draft, estimates, onChange, onGenerate }: SetupScr
                     <input
                       aria-invalid={Boolean(liftErrors.reps)}
                       aria-describedby={liftErrors.reps ? `${lift}-reps-error` : undefined}
-                      className="field__control field__control--numeric"
+                      className="field__control field__control--numeric field__control--reps"
                       inputMode="numeric"
                       max="12"
                       min="1"

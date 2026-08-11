@@ -277,6 +277,10 @@ export function ProgramScreen({
   const nextAction = actions.find((action) => !completion[action.id])
   const completedToday = actions.filter((action) => completion[action.id]).length
   const nextLift = activeDay.lifts.find((lift) => liftActions(lift).some((action) => action.id === nextAction?.id))
+  const nextLoadIsText = nextAction !== undefined && nextAction.weight === undefined
+  const nextActionContext = nextAction
+    ? nextLift ? `${nextLift.name} · ${nextAction.name}` : nextAction.name
+    : ''
 
   const handleCopy = async () => {
     try {
@@ -358,13 +362,13 @@ export function ProgramScreen({
         <aside className="program-side">
           <div className={`next-load ${nextAction ? '' : 'next-load--done'}`}>
             <div className="next-load__label">{nextAction ? 'Load next' : 'Day done'}</div>
-            <div className="next-load__weight">
+            <div className={`next-load__weight ${nextLoadIsText ? 'next-load__weight--text' : ''}`}>
               {nextAction?.weight === undefined ? (nextAction ? 'Accessory' : <Icon name="check" size={54} />) : compact(nextAction.weight)}
               {nextAction?.weight !== undefined ? <span className="next-load__unit">{program.unit}</span> : null}
             </div>
             <p className="next-load__detail">
               {nextAction
-                ? `${nextLift?.name ?? nextAction.name} · ${nextAction.name} · ${nextAction.reps} ${nextAction.reps === 1 ? 'rep' : 'reps'}`
+                ? `${nextActionContext} · ${nextAction.reps} ${nextAction.reps === 1 ? 'rep' : 'reps'}`
                 : 'Every set for this training day is checked off.'}
             </p>
           </div>
