@@ -4,7 +4,6 @@ import { useRegisterSW } from 'virtual:pwa-register/react'
 const promptStyle = {
   position: 'fixed',
   right: 'max(1rem, env(safe-area-inset-right))',
-  bottom: 'calc(94px + env(safe-area-inset-bottom))',
   left: 'max(1rem, env(safe-area-inset-left))',
   zIndex: 1000,
   display: 'grid',
@@ -78,7 +77,7 @@ export function PwaPrompt() {
         <div>
           {needRefresh
             ? 'A new version is ready. Update when you are between sets.'
-            : 'Your saved week is now available without a network connection.'}
+            : 'Your program is now available without a network connection.'}
         </div>
       </div>
       <div style={actionRowStyle}>

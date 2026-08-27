@@ -1,180 +1,631 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { BottomNav, type AppScreen } from './components/BottomNav'
 import { Icon } from './components/Icon'
+import { ModalDialog } from './components/ModalDialog'
 import { PwaPrompt } from './components/PwaPrompt'
-import { generateProgram } from './domain/program'
-import type { GenerateProgramInput, GeneratedTrainingDay, WeeklyProgram } from './domain/types'
-import { AboutScreen } from './screens/AboutScreen'
-import { ProgramScreen } from './screens/ProgramScreen'
-import { SetupScreen } from './screens/SetupScreen'
-import { cloneDefaultDraft, eraseLocalState, loadLocalState, saveLocalState, type LocalAppState, type SetupDraft } from './storage/localState'
+import {
+  calendarDayDifference,
+  canUndoLastWorkout,
+  correctLiftState,
+  createInitialAppState,
+  createUnconfiguredAppState,
+  getCombinedHistory,
+  getLiftPrescription,
+  resetLift,
+  todayLocalDate,
+  transitionWorkoutResult,
+  undoLastWorkout,
+  type AppState,
+  type LiftId,
+  type LiftStateCorrection,
+  type LocalDate,
+  type RecordWorkoutResultInput,
+  type WorkoutTransition,
+} from './domain'
+import { HistoryScreen } from './screens/HistoryScreen'
+import { SettingsScreen } from './screens/SettingsScreen'
+import { SetupScreen, type SetupSubmission } from './screens/SetupScreen'
+import { TodayScreen } from './screens/TodayScreen'
+import {
+  eraseLocalState,
+  exportBackupJson,
+  loadLocalStateWithMetadata,
+  replaceStoredStateAfterRecovery,
+  saveLocalState,
+  serializeStorageRecovery,
+  validateBackupJson,
+  type LocalStateLoadResult,
+} from './storage/localState'
 
-function setIdsForDay(day: GeneratedTrainingDay): string[] {
-  return [
-    ...day.lifts.flatMap((lift) => [
-      ...lift.warmups.map((set) => set.id),
-      lift.topSingle.id,
-      ...lift.backoff.sets.map((set) => set.id),
-    ]),
-    ...day.accessories.flatMap((accessory) => accessory.sets.map((set) => set.id)),
-  ]
+interface PendingImport {
+  state: AppState
+  migrated: boolean
+  warnings: string[]
 }
 
-function draftMatchesProgram(draft: SetupDraft, program: WeeklyProgram): boolean {
-  if (
-    draft.unit !== program.unit ||
-    draft.trainingDays !== program.trainingDays ||
-    draft.preferredFirstDay !== program.preferredFirstDay ||
-    Number(draft.loadingIncrement) !== program.loadingIncrement ||
-    draft.lowerBodySport !== program.lowerBodySport
-  ) return false
+type StorageIssue =
+  | { kind: 'load'; loadResult: LocalStateLoadResult }
+  | { kind: 'write'; message: string }
 
-  return (['squat', 'bench', 'deadlift'] as const).every((lift) => {
-    const draftSet = draft.bestSets[lift]
-    const savedSet = program.bestSets[lift]
-    return (
-      Number(draftSet.weight) === savedSet.weight &&
-      Number(draftSet.reps) === savedSet.reps &&
-      (draftSet.date || undefined) === savedSet.date &&
-      draftSet.competitionStyle === Boolean(savedSet.competitionStyle)
-    )
-  })
+function mergeRecoveryMetadata(
+  previous: LocalStateLoadResult,
+  latest: LocalStateLoadResult,
+): LocalStateLoadResult {
+  const unreadableStoredPayloads = [
+    ...previous.unreadableStoredPayloads,
+    ...latest.unreadableStoredPayloads,
+  ].filter((entry, index, entries) => entries.findIndex((candidate) =>
+    candidate.key === entry.key &&
+    candidate.rawValue === entry.rawValue &&
+    candidate.problem === entry.problem,
+  ) === index)
+
+  return {
+    ...previous,
+    warnings: [...new Set([...previous.warnings, ...latest.warnings])],
+    requiresRecovery: true,
+    unreadableStoredPayloads,
+  }
+}
+
+const STORAGE_NOTICE_STYLE = {
+  width: 'min(calc(100% - 2rem), 72rem)',
+  margin: '1rem auto 0',
+  padding: '1rem',
+  color: '#f8fafc',
+  background: '#241514',
+  border: '1px solid #f97316',
+  borderRadius: '1rem',
+  boxShadow: '0 0.75rem 2rem rgb(0 0 0 / 25%)',
+} satisfies CSSProperties
+
+const STORAGE_NOTICE_ACTIONS_STYLE = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: '0.6rem',
+  marginTop: '0.9rem',
+} satisfies CSSProperties
+
+const DOWNLOAD_URL_REVOKE_DELAY_MS = 30_000
+
+const DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+})
+
+function readableDate(value: LocalDate): string {
+  const year = Number(value.slice(0, 4))
+  const month = Number(value.slice(5, 7))
+  const day = Number(value.slice(8, 10))
+  return DATE_FORMATTER.format(new Date(year, month - 1, day, 12))
+}
+
+function compactWeight(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)))
+}
+
+function useLocalToday(): LocalDate {
+  const [today, setToday] = useState<LocalDate>(() => todayLocalDate())
+
+  useEffect(() => {
+    let timer = 0
+
+    const scheduleMidnightRefresh = () => {
+      const now = new Date()
+      const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+      timer = window.setTimeout(() => {
+        setToday(todayLocalDate())
+        scheduleMidnightRefresh()
+      }, nextMidnight.getTime() - now.getTime() + 250)
+    }
+
+    scheduleMidnightRefresh()
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  return today
+}
+
+function useOnlineStatus(): boolean {
+  const [online, setOnline] = useState(() => navigator.onLine)
+
+  useEffect(() => {
+    const handleOnline = () => setOnline(true)
+    const handleOffline = () => setOnline(false)
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [])
+
+  return online
+}
+
+function nextWorkoutMessage(transition: WorkoutTransition, today: LocalDate): string {
+  const { historyEntry, state } = transition
+  const nextLift = state.lifts[historyEntry.liftId]
+  const prescription = getLiftPrescription(nextLift)
+  const dayDifference = calendarDayDifference(today, nextLift.nextDueDate)
+  const duePhrase = dayDifference === 1
+    ? 'tomorrow'
+    : `on ${readableDate(nextLift.nextDueDate)}`
+  const backoffPhrase = prescription.backoff.weight === null
+    ? ''
+    : ` plus ${compactWeight(prescription.backoff.weight)} lb ${prescription.backoff.sets}×${prescription.backoff.reps}`
+  const transitionPhrase = historyEntry.triggeredDeadliftFrequencyTransition
+    ? ' Frequency changed to every 3 days.'
+    : ''
+  const resultPhrase = historyEntry.result === 'completed' ? 'completed' : 'incomplete'
+
+  return `${historyEntry.liftDisplayName} ${resultPhrase}. Next: ${compactWeight(prescription.topWeight)}×1${backoffPhrase} ${duePhrase}.${transitionPhrase}`
+}
+
+function AppHeader({ online, today }: { online: boolean; today: LocalDate }) {
+  return (
+    <header className="app-header">
+      <div aria-label="Auto Bulgarian" className="brand">
+        <span aria-hidden="true" className="brand-mark"><Icon name="barbell" size={21} /></span>
+        <span>Auto Bulgarian</span>
+      </div>
+      <div className="app-header__meta">
+        <time className="app-header__date" dateTime={today}>{readableDate(today)}</time>
+        <span aria-hidden="true">·</span>
+        <span className="local-status">{online ? 'Local-first' : 'Offline'}</span>
+      </div>
+    </header>
+  )
+}
+
+function downloadJsonFile(json: string, filename: string): void {
+  const blob = new Blob([json], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  document.body.append(anchor)
+  try {
+    anchor.click()
+  } finally {
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_REVOKE_DELAY_MS)
+  }
+}
+
+function StorageSafetyNotice({
+  issue,
+  onDownload,
+  onReplace,
+  onRetry,
+}: {
+  issue: StorageIssue
+  onDownload: () => void
+  onReplace: () => void
+  onRetry: () => void
+}) {
+  const loadIssue = issue.kind === 'load' ? issue.loadResult : null
+  const details = issue.kind === 'load' ? issue.loadResult.warnings : [issue.message]
+  const hasUnreadableData = (loadIssue?.unreadableStoredPayloads.length ?? 0) > 0
+
+  return (
+    <aside aria-live="assertive" role="alert" style={STORAGE_NOTICE_STYLE}>
+      <p className="section-label">Data safety</p>
+      <h2>
+        {loadIssue
+          ? hasUnreadableData ? 'Saved data needs attention' : 'Recovered data is not saved'
+          : 'Changes are not being saved'}
+      </h2>
+      <p>
+        {loadIssue
+          ? hasUnreadableData
+            ? 'Auto Bulgarian paused automatic saving because some stored data could not be read safely. Nothing unreadable has been overwritten.'
+            : 'Your recovered program is open, but the browser rejected the upgraded save. Automatic saving remains paused until you choose how to proceed.'
+          : 'Your current program is still open, but the browser rejected the latest save. Download a backup or retry before closing the app.'}
+      </p>
+      <details>
+        <summary>Technical details</summary>
+        <ul className="migration-note-list">
+          {details.map((detail, index) => <li key={`${index}:${detail}`}>{detail}</li>)}
+        </ul>
+      </details>
+      <div style={STORAGE_NOTICE_ACTIONS_STYLE}>
+        <button className="outline-button" onClick={onDownload} type="button">
+          {loadIssue ? 'Download recovery copy' : 'Download current backup'}
+        </button>
+        <button className="outline-button" onClick={onRetry} type="button">
+          {loadIssue ? 'Check storage again' : 'Try saving again'}
+        </button>
+        {loadIssue ? (
+          <button className="danger-button" onClick={onReplace} type="button">
+            {hasUnreadableData ? 'Replace saved data with this program' : 'Save recovered program'}
+          </button>
+        ) : null}
+      </div>
+    </aside>
+  )
+}
+
+function ImportConfirmation({
+  pending,
+  onCancel,
+  onConfirm,
+}: {
+  pending: PendingImport
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const historyCount = getCombinedHistory(pending.state).length
+  const checkpointCount = Object.values(pending.state.lifts)
+    .reduce((total, lift) => total + lift.failureCheckpoints.length, 0)
+
+  return (
+    <ModalDialog
+      ariaDescribedBy="import-confirm-description"
+      ariaLabelledBy="import-confirm-title"
+      className="modal-panel"
+      onDismiss={onCancel}
+    >
+      <p className="section-label">Validated backup</p>
+      <h2 id="import-confirm-title">Replace current data?</h2>
+      <p id="import-confirm-description">
+        Review this backup summary. Your current program is not changed unless you confirm.
+      </p>
+      <dl className="import-preview-list">
+        <div><dt>Program start</dt><dd>{readableDate(pending.state.startingConfiguration.startDate)}</dd></div>
+        <div><dt>Workout history</dt><dd>{historyCount} results</dd></div>
+        <div><dt>Failure checkpoints</dt><dd>{checkpointCount}</dd></div>
+        <div><dt>Deadlift frequency</dt><dd>{pending.state.lifts.deadlift.frequencyMode === 'dailyUntilFirstFailure' ? 'Daily until first failure' : 'Every 3 days'}</dd></div>
+        <div><dt>Undo snapshot</dt><dd>{pending.state.undoSnapshot ? 'Included' : 'None'}</dd></div>
+        <div><dt>Legacy archive</dt><dd>{pending.state.archivedLegacyHistory.length} entries</dd></div>
+      </dl>
+      {pending.migrated ? <p className="import-note">This backup was safely migrated to the current schema.</p> : null}
+      {pending.warnings.length > 0 ? (
+        <ul className="migration-note-list">
+          {pending.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+        </ul>
+      ) : null}
+      <div className="modal-actions">
+        <button
+          className="outline-button"
+          data-modal-initial-focus
+          onClick={onCancel}
+          type="button"
+        >
+          Keep current data
+        </button>
+        <button className="danger-button" onClick={onConfirm} type="button">Replace with backup</button>
+      </div>
+    </ModalDialog>
+  )
+}
+
+function GlobalUndoButton({
+  disabled,
+  onUndo,
+}: {
+  disabled: boolean
+  onUndo: () => void
+}) {
+  return (
+    <button
+      aria-label="Undo the last workout action"
+      className="undo-button global-undo-button"
+      disabled={disabled}
+      onClick={onUndo}
+      type="button"
+    >
+      <Icon name="undo" size={20} />
+      Undo last workout
+    </button>
+  )
 }
 
 export default function App() {
-  const [appState, setAppState] = useState<LocalAppState>(loadLocalState)
-  const [screen, setScreen] = useState<AppScreen>(() => appState.program ? 'program' : 'setup')
+  const today = useLocalToday()
+  const online = useOnlineStatus()
+  const [initialLoad] = useState(() => loadLocalStateWithMetadata(today))
+  const [appState, setAppState] = useState<AppState>(() => initialLoad.state)
+  const stateRef = useRef(appState)
+  const actionLockRef = useRef(false)
+  const [screen, setScreen] = useState<AppScreen>('today')
   const [toast, setToast] = useState('')
-  const skipNextSave = useRef(false)
+  const [isBusy, setIsBusy] = useState(false)
+  const [pendingImport, setPendingImport] = useState<PendingImport | null>(null)
+  const [storageIssue, setStorageIssue] = useState<StorageIssue | null>(() =>
+    initialLoad.requiresRecovery ? { kind: 'load', loadResult: initialLoad } : null,
+  )
+
+  const commitState = (next: AppState) => {
+    stateRef.current = next
+    setAppState(next)
+  }
 
   useEffect(() => {
-    if (skipNextSave.current) {
-      skipNextSave.current = false
-      return
+    if (storageIssue) return undefined
+    if (!saveLocalState(appState)) {
+      const timer = window.setTimeout(() => {
+        setStorageIssue((current) => current ?? {
+          kind: 'write',
+          message: 'Browser storage is unavailable, full, or blocked by privacy settings.',
+        })
+      }, 0)
+      return () => window.clearTimeout(timer)
     }
-    saveLocalState(appState)
-  }, [appState])
+    return undefined
+  }, [appState, storageIssue])
 
   useEffect(() => {
     if (!toast) return
-    const timeout = window.setTimeout(() => setToast(''), 3200)
-    return () => window.clearTimeout(timeout)
+    const timer = window.setTimeout(() => setToast(''), 4200)
+    return () => window.clearTimeout(timer)
   }, [toast])
 
   useLayoutEffect(() => {
-    const frame = window.requestAnimationFrame(() => {
-      document.documentElement.scrollTop = 0
-      document.body.scrollTop = 0
-      window.scrollTo({ top: 0, left: 0 })
-    })
-    return () => window.cancelAnimationFrame(frame)
-  }, [screen])
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+  }, [screen, appState.setupComplete])
 
-  const changeScreen = (next: AppScreen) => {
-    if (next === 'program' && !appState.program) return
-    setScreen(next)
+  const brieflyLockActions = () => {
+    actionLockRef.current = true
+    setIsBusy(true)
+    window.setTimeout(() => {
+      actionLockRef.current = false
+      setIsBusy(false)
+    }, 220)
   }
 
-  const generateWeek = (input: GenerateProgramInput) => {
-    const program = generateProgram(input)
-    setAppState((current) => ({
-      ...current,
-      program,
-      completion: {},
-      selectedDay: 0,
-    }))
-    setScreen('program')
-    setToast('Your week is ready and saved locally.')
+  const startProgram = (submission: SetupSubmission) => {
+    try {
+      const next = createInitialAppState(submission)
+      commitState(next)
+      setScreen('today')
+      setToast('Program started. All three lifts are ready on the selected date.')
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Could not start the program.')
+    }
   }
 
-  const toggleSet = (id: string, complete: boolean) => {
-    setAppState((current) => ({
-      ...current,
-      completion: { ...current.completion, [id]: complete },
-    }))
+  const recordResult = (input: RecordWorkoutResultInput) => {
+    if (actionLockRef.current) return
+    try {
+      const transition = transitionWorkoutResult(stateRef.current, input)
+      commitState(transition.state)
+      setToast(nextWorkoutMessage(transition, today))
+      brieflyLockActions()
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Could not record that result.')
+    }
   }
 
-  const resetDay = (day: GeneratedTrainingDay) => {
-    const dayIds = new Set(setIdsForDay(day))
-    setAppState((current) => ({
-      ...current,
-      completion: Object.fromEntries(
-        Object.entries(current.completion).filter(([id]) => !dayIds.has(id)),
-      ),
-    }))
-    setToast(`Day ${day.dayNumber} reset.`)
+  const undoWorkout = () => {
+    if (actionLockRef.current || stateRef.current.undoSnapshot === null) return
+    const next = undoLastWorkout(stateRef.current)
+    commitState(next)
+    setToast('Last workout action undone. The previous prescription and schedule are restored.')
+    brieflyLockActions()
   }
 
-  const resetWeek = () => {
-    if (!window.confirm('Reset every checked set in this week? Your program and best sets will stay saved.')) return
-    setAppState((current) => ({ ...current, completion: {} }))
-    setToast('Entire week reset.')
+  const applyCorrection = (liftId: LiftId, correction: LiftStateCorrection) => {
+    try {
+      const next = correctLiftState(stateRef.current, liftId, correction)
+      commitState(next)
+      setToast(`${next.lifts[liftId].displayName} corrected. Workout undo was cleared.`)
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Could not apply that correction.')
+    }
   }
 
-  const eraseAll = () => {
-    skipNextSave.current = true
+  const resetOneLift = (liftId: LiftId) => {
+    try {
+      const next = resetLift(stateRef.current, liftId, { dueDate: today })
+      commitState(next)
+      setToast(`${next.lifts[liftId].displayName} reset and due today.`)
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Could not reset that lift.')
+    }
+  }
+
+  const resetProgram = () => {
     eraseLocalState()
-    setAppState({
-      version: 1,
-      draft: cloneDefaultDraft(),
-      completion: {},
-      selectedDay: 0,
-    })
-    setScreen('setup')
-    setToast('All local training data erased.')
+    const next = createUnconfiguredAppState(today)
+    commitState(next)
+    setScreen('today')
+    setToast('Program reset. Enter starting weights when you are ready.')
   }
 
-  const estimates =
-    appState.program && draftMatchesProgram(appState.draft, appState.program)
-      ? appState.program.estimates
-      : undefined
+  const retryStorage = () => {
+    if (storageIssue?.kind === 'load') {
+      const reloaded = loadLocalStateWithMetadata(today, undefined, {
+        persistMigratedState: false,
+      })
+      if (reloaded.requiresRecovery) {
+        setStorageIssue({
+          kind: 'load',
+          loadResult: mergeRecoveryMetadata(storageIssue.loadResult, reloaded),
+        })
+        setToast('Saved data still needs attention. Nothing was overwritten.')
+        return
+      }
+
+      if (JSON.stringify(stateRef.current) !== JSON.stringify(storageIssue.loadResult.state)) {
+        const warning = 'Browser storage can be read again, but the program shown changed while automatic saving was paused. Download a recovery copy, then explicitly save this program if it should replace the stored copy.'
+        setStorageIssue({
+          kind: 'load',
+          loadResult: {
+            ...storageIssue.loadResult,
+            warnings: [...new Set([...storageIssue.loadResult.warnings, warning])],
+          },
+        })
+        setToast('Storage is readable again. Your in-memory changes were kept and nothing was overwritten.')
+        return
+      }
+
+      commitState(reloaded.state)
+      setStorageIssue(null)
+      setToast('Browser storage is available again.')
+      return
+    }
+
+    if (saveLocalState(stateRef.current)) {
+      setStorageIssue(null)
+      setToast('Your latest program state is saved.')
+    } else {
+      setToast('Browser storage is still unavailable. Keep this page open or download a backup.')
+    }
+  }
+
+  const replaceUnreadableStorage = () => {
+    if (storageIssue?.kind !== 'load') return
+    const loadResult = storageIssue.loadResult
+    if (replaceStoredStateAfterRecovery(stateRef.current)) {
+      setStorageIssue(null)
+      setToast(
+        loadResult.unreadableStoredPayloads.length > 0
+          ? 'Saved browser data was replaced with the program currently shown.'
+          : 'The recovered program is now saved.',
+      )
+    } else {
+      const warning = 'The browser rejected the recovery write. Existing stored data was left untouched.'
+      setStorageIssue({
+        kind: 'load',
+        loadResult: {
+          ...loadResult,
+          warnings: [...new Set([...loadResult.warnings, warning])],
+        },
+      })
+      setToast('Could not replace saved data. Download a backup before closing the app.')
+    }
+  }
+
+  const downloadStorageRecovery = () => {
+    try {
+      if (storageIssue?.kind === 'load') {
+        const recoveryJson = serializeStorageRecovery({
+          ...storageIssue.loadResult,
+          state: stateRef.current,
+        })
+        downloadJsonFile(recoveryJson, `auto-bulgarian-storage-recovery-${today}.json`)
+        setToast(
+          storageIssue.loadResult.unreadableStoredPayloads.length > 0
+            ? 'Recovery copy downloaded. It includes the unreadable raw data and current program.'
+            : 'Recovery copy downloaded. It includes the recovered program and storage warning.',
+        )
+      } else {
+        downloadJsonFile(
+          exportBackupJson(stateRef.current),
+          `auto-bulgarian-backup-${today}.json`,
+        )
+        setToast('Current in-memory backup downloaded.')
+      }
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Could not download the recovery file.')
+    }
+  }
+
+  const exportBackup = () => {
+    try {
+      const json = exportBackupJson(stateRef.current)
+      downloadJsonFile(json, `auto-bulgarian-backup-${today}.json`)
+      setToast('Backup exported.')
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Could not export the backup.')
+    }
+  }
+
+  const prepareImport = async (file: File) => {
+    setIsBusy(true)
+    try {
+      const json = await file.text()
+      const result = validateBackupJson(json, today)
+      if (!result.ok) {
+        setToast(result.error)
+        return
+      }
+      setPendingImport({
+        state: result.state,
+        migrated: result.migrated,
+        warnings: result.warnings,
+      })
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Could not read that backup file.')
+    } finally {
+      setIsBusy(false)
+    }
+  }
+
+  const confirmImport = () => {
+    if (!pendingImport) return
+    commitState(pendingImport.state)
+    setScreen(pendingImport.state.setupComplete ? 'today' : 'settings')
+    setPendingImport(null)
+    setToast('Backup imported. All current data was replaced with the validated backup.')
+  }
 
   return (
-    <div className="app-shell">
-      <main className="app-main">
-        <header className="app-header">
-          <div aria-label="Bulgarian Powerlifting 2.0 Lite" className="brand">
-            <span>BP</span><span className="brand__version">2.0</span>
-          </div>
-          <span className="local-status"><Icon name="lock" size={16} /> Local only</span>
-        </header>
+    <div className={`app-shell${appState.setupComplete ? ' app-shell--configured' : ''}`}>
+      <AppHeader online={online} today={today} />
 
-        {screen === 'setup' ? (
+      {storageIssue ? (
+        <StorageSafetyNotice
+          issue={storageIssue}
+          onDownload={downloadStorageRecovery}
+          onReplace={replaceUnreadableStorage}
+          onRetry={retryStorage}
+        />
+      ) : null}
+
+      <main className="app-main" id="app-main" tabIndex={-1}>
+        {!appState.setupComplete ? (
           <SetupScreen
-            draft={appState.draft}
-            estimates={estimates}
-            onChange={(draft) => setAppState((current) => ({ ...current, draft }))}
-            onGenerate={generateWeek}
+            initialStartDate={appState.startingConfiguration.startDate}
+            initialWeights={appState.startingConfiguration.startingWeights}
+            isSubmitting={isBusy}
+            onSubmit={startProgram}
           />
         ) : null}
 
-        {screen === 'program' && appState.program ? (
-          <ProgramScreen
-            completion={appState.completion}
-            onEditSetup={() => setScreen('setup')}
-            onNotify={setToast}
-            onResetDay={resetDay}
-            onResetWeek={resetWeek}
-            onSelectDay={(selectedDay) => setAppState((current) => ({ ...current, selectedDay }))}
-            onToggleSet={toggleSet}
-            program={appState.program}
-            selectedDay={appState.selectedDay}
+        {appState.setupComplete && screen === 'today' ? (
+          <TodayScreen
+            isBusy={isBusy}
+            onRecordResult={recordResult}
+            state={appState}
+            today={today}
           />
         ) : null}
 
-        {screen === 'about' ? (
-          <AboutScreen
-            draft={appState.draft}
-            onEditSetup={() => setScreen('setup')}
-            onErase={eraseAll}
+        {appState.setupComplete && screen === 'history' ? <HistoryScreen state={appState} /> : null}
+
+        {appState.setupComplete && screen === 'settings' ? (
+          <SettingsScreen
+            onApplyCorrection={applyCorrection}
+            onExport={exportBackup}
+            onImportFile={(file) => void prepareImport(file)}
             onNotify={setToast}
-            program={appState.program}
+            onResetLift={resetOneLift}
+            onResetProgram={resetProgram}
+            state={appState}
           />
         ) : null}
       </main>
 
-      <BottomNav active={screen} hasProgram={Boolean(appState.program)} onChange={changeScreen} />
+      {appState.setupComplete ? (
+        <GlobalUndoButton
+          disabled={isBusy || !canUndoLastWorkout(appState)}
+          onUndo={undoWorkout}
+        />
+      ) : null}
+      {appState.setupComplete ? <BottomNav active={screen} onChange={setScreen} /> : null}
       <PwaPrompt />
+
+      {pendingImport ? (
+        <ImportConfirmation
+          onCancel={() => setPendingImport(null)}
+          onConfirm={confirmImport}
+          pending={pendingImport}
+        />
+      ) : null}
+
       {toast ? <div aria-live="polite" className="toast" role="status">{toast}</div> : null}
     </div>
   )

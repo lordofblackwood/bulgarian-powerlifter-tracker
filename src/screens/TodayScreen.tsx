@@ -1,0 +1,461 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Icon } from '../components/Icon'
+import {
+  LIFT_IDS,
+  getDueStatus,
+  getHighestUnresolvedCheckpoint,
+  getLiftPrescription,
+  getNextCheckpoint,
+  type AppState,
+  type DueStatus,
+  type FailureCause,
+  type LiftId,
+  type LiftState,
+  type LocalDate,
+  type RecordWorkoutResultInput,
+  type WorkoutPrescription,
+} from '../domain'
+
+export interface TodayScreenProps {
+  state: AppState
+  today: LocalDate
+  isBusy?: boolean
+  onRecordResult: (input: RecordWorkoutResultInput) => void
+}
+
+type FailureDetailChoice = FailureCause | 'notSpecified'
+
+interface LiftCardProps {
+  isBusy: boolean
+  isEarlyExpanded: boolean
+  lift: LiftState
+  onOpenFailureDetails: (liftId: LiftId) => void
+  onRecordResult: (input: RecordWorkoutResultInput) => void
+  onToggleEarly: (liftId: LiftId) => void
+  status: DueStatus
+  today: LocalDate
+}
+
+interface PrescriptionProps {
+  compact?: boolean
+  lift: LiftState
+  prescription: WorkoutPrescription
+}
+
+const DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+})
+
+const DUE_STATUS_PRIORITY: Record<DueStatus, number> = {
+  overdue: 0,
+  due: 1,
+  notDue: 2,
+}
+
+function readableDate(value: LocalDate): string {
+  const year = Number(value.slice(0, 4))
+  const month = Number(value.slice(5, 7))
+  const day = Number(value.slice(8, 10))
+  return DATE_FORMATTER.format(new Date(year, month - 1, day, 12))
+}
+
+function formatWeight(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)))
+}
+
+function frequencyLabel(lift: LiftState): string | null {
+  if (lift.id !== 'deadlift' || !('frequencyMode' in lift)) return null
+  return lift.frequencyMode === 'dailyUntilFirstFailure'
+    ? 'Daily until first failure'
+    : 'Every 3 days'
+}
+
+function statusLabel(status: DueStatus, dueDate: LocalDate): string {
+  if (status === 'due') return 'Due today'
+  if (status === 'overdue') return `Overdue since ${readableDate(dueDate)}`
+  return `Next due ${readableDate(dueDate)}`
+}
+
+function Prescription({ compact = false, lift, prescription }: PrescriptionProps) {
+  const checkpoint = getNextCheckpoint(lift)
+  const highest = getHighestUnresolvedCheckpoint(lift)
+  const deadliftFrequency = frequencyLabel(lift)
+  const backoff = prescription.backoff
+
+  return (
+    <div className={`prescription${compact ? ' prescription--compact' : ''}`}>
+      <div className="prescription__top">
+        <span className="prescription__label">{compact ? 'Next top single' : 'Top single'}</span>
+        <p className="prescription__weight">
+          <strong>{formatWeight(prescription.topWeight)}</strong>
+          <span>lb</span>
+        </p>
+        <p className="prescription__scheme">1×1</p>
+      </div>
+
+      <dl className="prescription__details">
+        <div>
+          <dt>Backoff</dt>
+          <dd>
+            {backoff.weight === null
+              ? 'No backoff work'
+              : `${formatWeight(backoff.weight)} lb — ${backoff.sets}×${backoff.reps}`}
+          </dd>
+        </div>
+        <div>
+          <dt>Volume</dt>
+          <dd>Level {prescription.volumeLevel}</dd>
+        </div>
+        {backoff.weight !== null ? (
+          <div>
+            <dt>Total backoff reps</dt>
+            <dd>{backoff.totalReps}</dd>
+          </div>
+        ) : null}
+        {checkpoint ? (
+          <div>
+            <dt>Next checkpoint</dt>
+            <dd>{formatWeight(checkpoint.weight)} lb at Level {checkpoint.restoreVolumeLevel}</dd>
+          </div>
+        ) : null}
+        {highest ? (
+          <div>
+            <dt>Highest unresolved failed weight</dt>
+            <dd>{formatWeight(highest.weight)} lb at Level {highest.restoreVolumeLevel}</dd>
+          </div>
+        ) : null}
+        {deadliftFrequency ? (
+          <div>
+            <dt>Deadlift frequency</dt>
+            <dd>{deadliftFrequency}</dd>
+          </div>
+        ) : null}
+      </dl>
+    </div>
+  )
+}
+
+function WorkoutActions({
+  disabled,
+  liftId,
+  liftName,
+  onOpenFailureDetails,
+  onRecordResult,
+  today,
+}: {
+  disabled: boolean
+  liftId: LiftId
+  liftName: string
+  onOpenFailureDetails: (liftId: LiftId) => void
+  onRecordResult: (input: RecordWorkoutResultInput) => void
+  today: LocalDate
+}) {
+  return (
+    <div className="workout-result-actions">
+      <div className="workout-result-actions__primary">
+        <button
+          aria-label={`${liftName}: Completed`}
+          className="result-button result-button--completed"
+          disabled={disabled}
+          onClick={() => onRecordResult({
+            actualResultDate: today,
+            liftId,
+            result: 'completed',
+          })}
+          type="button"
+        >
+          <Icon name="check" size={24} />
+          Completed
+        </button>
+        <button
+          aria-label={`${liftName}: Failed or incomplete`}
+          className="result-button result-button--failed"
+          disabled={disabled}
+          onClick={() => onRecordResult({
+            actualResultDate: today,
+            liftId,
+            result: 'failed',
+          })}
+          type="button"
+        >
+          <Icon name="x" size={24} />
+          Failed / Incomplete
+        </button>
+      </div>
+      <button
+        aria-label={`${liftName}: Record failure with optional details`}
+        className="text-button workout-result-actions__details"
+        disabled={disabled}
+        onClick={() => onOpenFailureDetails(liftId)}
+        type="button"
+      >
+        Record failure with optional details
+      </button>
+    </div>
+  )
+}
+
+function LiftCard({
+  isBusy,
+  isEarlyExpanded,
+  lift,
+  onOpenFailureDetails,
+  onRecordResult,
+  onToggleEarly,
+  status,
+  today,
+}: LiftCardProps) {
+  const prescription = getLiftPrescription(lift)
+  const isActionable = status !== 'notDue' || isEarlyExpanded
+  const compact = status === 'notDue' && !isEarlyExpanded
+  const headingId = `${lift.id}-card-heading`
+
+  return (
+    <article
+      aria-labelledby={headingId}
+      className={`lift-card lift-card--${status}${compact ? ' lift-card--compact' : ''}`}
+    >
+      <header className="lift-card__header">
+        <div>
+          <p className={`status-badge status-badge--${status}`}>
+            {statusLabel(status, lift.nextDueDate)}
+          </p>
+          <h2 id={headingId}>{lift.displayName}</h2>
+        </div>
+        {status === 'overdue' ? <Icon className="lift-card__status-icon" name="warning" size={26} /> : null}
+        {status === 'notDue' ? <Icon className="lift-card__status-icon" name="clock" size={25} /> : null}
+      </header>
+
+      <Prescription compact={compact} lift={lift} prescription={prescription} />
+
+      {isActionable ? (
+        <WorkoutActions
+          disabled={isBusy}
+          liftId={lift.id}
+          liftName={lift.displayName}
+          onOpenFailureDetails={onOpenFailureDetails}
+          onRecordResult={onRecordResult}
+          today={today}
+        />
+      ) : (
+        <button
+          aria-label={`${lift.displayName}: Record an early workout`}
+          className="secondary-button early-workout-button"
+          disabled={isBusy}
+          onClick={() => onToggleEarly(lift.id)}
+          type="button"
+        >
+          Record an early workout
+        </button>
+      )}
+
+      {status === 'notDue' && isEarlyExpanded ? (
+        <button
+          aria-label={`${lift.displayName}: Cancel early workout`}
+          className="text-button early-workout-cancel"
+          disabled={isBusy}
+          onClick={() => onToggleEarly(lift.id)}
+          type="button"
+        >
+          Cancel early workout
+        </button>
+      ) : null}
+    </article>
+  )
+}
+
+export function TodayScreen({
+  state,
+  today,
+  isBusy = false,
+  onRecordResult,
+}: TodayScreenProps) {
+  const [earlyLiftId, setEarlyLiftId] = useState<LiftId | null>(null)
+  const [failureLiftId, setFailureLiftId] = useState<LiftId | null>(null)
+  const [failureDetail, setFailureDetail] = useState<FailureDetailChoice>('notSpecified')
+  const failureDialogRef = useRef<HTMLDialogElement>(null)
+
+  useEffect(() => {
+    const dialog = failureDialogRef.current
+    if (!dialog) return
+
+    if (failureLiftId && !dialog.open) {
+      if (typeof dialog.showModal === 'function') dialog.showModal()
+      else dialog.setAttribute('open', '')
+    } else if (!failureLiftId && dialog.open) {
+      if (typeof dialog.close === 'function') dialog.close()
+      else dialog.removeAttribute('open')
+    }
+  }, [failureLiftId])
+
+  const selectedFailureLift = failureLiftId ? state.lifts[failureLiftId] : null
+  const selectedFailurePrescription = selectedFailureLift
+    ? getLiftPrescription(selectedFailureLift)
+    : null
+  const liftCards = LIFT_IDS
+    .map((liftId, liftOrder) => {
+      const lift = state.lifts[liftId]
+      return {
+        lift,
+        liftOrder,
+        status: getDueStatus(lift.nextDueDate, today),
+      }
+    })
+    .sort((left, right) =>
+      DUE_STATUS_PRIORITY[left.status] - DUE_STATUS_PRIORITY[right.status] ||
+      left.liftOrder - right.liftOrder,
+    )
+
+  const openFailureDetails = (liftId: LiftId) => {
+    setFailureDetail('notSpecified')
+    setFailureLiftId(liftId)
+  }
+
+  const closeFailureDetails = () => setFailureLiftId(null)
+
+  const recordAndCollapse = (input: RecordWorkoutResultInput) => {
+    onRecordResult(input)
+    setEarlyLiftId(null)
+  }
+
+  const handleDetailedFailure = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!failureLiftId) return
+
+    const input: RecordWorkoutResultInput = {
+      actualResultDate: today,
+      liftId: failureLiftId,
+      result: 'failed',
+    }
+
+    if (failureDetail === 'topSingle') {
+      input.failureCause = 'topSingle'
+      input.topSingleCompleted = false
+      if (selectedFailurePrescription && selectedFailurePrescription.backoff.weight !== null) {
+        input.backoffWorkCompleted = false
+      }
+    } else if (failureDetail === 'backoff') {
+      input.failureCause = 'backoff'
+      input.topSingleCompleted = true
+      input.backoffWorkCompleted = false
+    } else if (failureDetail === 'incomplete') {
+      input.failureCause = 'incomplete'
+    }
+
+    recordAndCollapse(input)
+    closeFailureDetails()
+  }
+
+  return (
+    <section aria-labelledby="today-heading" className="today-screen">
+      <header className="screen-header today-header">
+        <div>
+          <time className="today-date" dateTime={today}>{readableDate(today)}</time>
+          <h1 className="screen-heading" id="today-heading">Today</h1>
+          <p className="screen-subheading">Perform the prescription, then record the result.</p>
+        </div>
+      </header>
+
+      <div className="today-lifts">
+        {liftCards.map(({ lift, status }) => (
+          <LiftCard
+            isBusy={isBusy}
+            isEarlyExpanded={earlyLiftId === lift.id}
+            key={lift.id}
+            lift={lift}
+            onOpenFailureDetails={openFailureDetails}
+            onRecordResult={recordAndCollapse}
+            onToggleEarly={(id) => setEarlyLiftId((current) => current === id ? null : id)}
+            status={status}
+            today={today}
+          />
+        ))}
+      </div>
+
+      <dialog
+        aria-labelledby="failure-details-heading"
+        className="failure-dialog"
+        onCancel={closeFailureDetails}
+        onClose={closeFailureDetails}
+        ref={failureDialogRef}
+      >
+        <form className="failure-dialog__form" onSubmit={handleDetailedFailure}>
+          <header className="failure-dialog__header">
+            <div>
+              <p className="eyebrow">Optional detail</p>
+              <h2 id="failure-details-heading">
+                {selectedFailureLift?.displayName ?? 'Workout'} incomplete
+              </h2>
+            </div>
+            <button
+              aria-label="Close failure details"
+              className="icon-button"
+              onClick={closeFailureDetails}
+              type="button"
+            >
+              <Icon name="close" />
+            </button>
+          </header>
+
+          <p>
+            Details improve the audit trail but never change the failure transition. You can leave
+            this unspecified.
+          </p>
+
+          <fieldset className="failure-detail-options">
+            <legend>What happened?</legend>
+            <label>
+              <input
+                checked={failureDetail === 'notSpecified'}
+                name="failure-detail"
+                onChange={() => setFailureDetail('notSpecified')}
+                type="radio"
+              />
+              Not specified
+            </label>
+            <label>
+              <input
+                checked={failureDetail === 'topSingle'}
+                name="failure-detail"
+                onChange={() => setFailureDetail('topSingle')}
+                type="radio"
+              />
+              Top single was not completed
+            </label>
+            {selectedFailurePrescription && selectedFailurePrescription.backoff.weight !== null ? (
+              <label>
+                <input
+                  checked={failureDetail === 'backoff'}
+                  name="failure-detail"
+                  onChange={() => setFailureDetail('backoff')}
+                  type="radio"
+                />
+                Top single completed; backoff work was incomplete
+              </label>
+            ) : null}
+            <label>
+              <input
+                checked={failureDetail === 'incomplete'}
+                name="failure-detail"
+                onChange={() => setFailureDetail('incomplete')}
+                type="radio"
+              />
+              Workout stopped before the full prescription was complete
+            </label>
+          </fieldset>
+
+          <div className="failure-dialog__actions">
+            <button className="result-button result-button--failed" disabled={isBusy} type="submit">
+              Record Failed / Incomplete
+            </button>
+            <button className="secondary-button" onClick={closeFailureDetails} type="button">
+              Cancel
+            </button>
+          </div>
+        </form>
+      </dialog>
+    </section>
+  )
+}

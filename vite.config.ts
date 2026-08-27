@@ -24,15 +24,15 @@ export default defineConfig({
       includeAssets: ['favicon.svg', 'icons/apple-touch-icon-180.png'],
       manifest: {
         id: base,
-        name: 'Bulgarian Powerlifting 2.0 Lite',
-        short_name: 'BP 2.0 Lite',
+        name: 'Auto Bulgarian',
+        short_name: 'Auto Bulgarian',
         description:
-          'A private, offline weekly Bulgarian-inspired powerlifting planner.',
+          'A deterministic, local-first powerlifting progression tracker.',
         start_url: base,
         scope: base,
         display: 'standalone',
-        background_color: '#080b0e',
-        theme_color: '#080b0e',
+        background_color: '#0b0d0c',
+        theme_color: '#0b0d0c',
         categories: ['fitness', 'sports'],
         icons: [
           {

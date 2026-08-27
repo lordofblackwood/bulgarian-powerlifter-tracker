@@ -1,153 +1,206 @@
-export const LIFTS = ["squat", "bench", "deadlift"] as const;
+export const SCHEMA_VERSION = 2 as const
 
-export type Lift = (typeof LIFTS)[number];
-export type Unit = "lb" | "kg";
-export type TrainingDays = 3 | 4;
+export const LIFT_IDS = ['backSquat', 'benchPress', 'deadlift'] as const
+export type LiftId = (typeof LIFT_IDS)[number]
 
-export const WEEKDAYS = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday",
-] as const;
-
-export type Weekday = (typeof WEEKDAYS)[number];
-export type LiftRecord<T> = { [K in Lift]: T };
-
-export interface BestSet {
-  weight: number;
-  reps: number;
-  date?: string;
-  competitionStyle?: boolean;
+export const LIFT_DISPLAY_NAMES: Record<LiftId, string> = {
+  backSquat: 'Back Squat',
+  benchPress: 'Bench Press',
+  deadlift: 'Deadlift',
 }
 
-export interface StrengthEstimate {
-  epley: number;
-  brzycki: number;
-  combined: number;
-  trainingMax: number;
+export const DEFAULT_STARTING_WEIGHTS: Record<LiftId, number> = {
+  backSquat: 135,
+  benchPress: 220,
+  deadlift: 185,
 }
 
-export interface GenerateProgramInput {
-  bestSets: LiftRecord<BestSet>;
-  unit: Unit;
-  trainingDays: TrainingDays;
-  preferredFirstDay: Weekday;
-  loadingIncrement: number;
-  lowerBodySport: boolean;
-  bodyWeight?: number;
+/** A browser-local calendar date encoded as YYYY-MM-DD. */
+export type LocalDate = string
+
+export type WorkoutResult = 'completed' | 'failed'
+export type FailureCause = 'topSingle' | 'backoff' | 'incomplete'
+export type DueStatus = 'due' | 'overdue' | 'notDue'
+
+export type DeadliftFrequencyMode =
+  | 'dailyUntilFirstFailure'
+  | 'every3DaysAfterFirstFailure'
+
+export interface FailureCheckpoint {
+  id: string
+  weight: number
+  restoreVolumeLevel: number
+  failureDate: LocalDate
 }
 
-export interface BackoffTemplate {
-  readonly sets: number;
-  readonly reps: number;
-  readonly percentage: number;
+export interface BackoffPrescription {
+  weight: number | null
+  sets: number
+  reps: number
+  totalReps: number
 }
 
-export interface LiftTemplate {
-  readonly lift: Lift;
-  readonly topPercentage: number;
-  readonly backoff: BackoffTemplate;
+export interface WorkoutPrescription {
+  topWeight: number
+  topSets: 1
+  topReps: 1
+  volumeLevel: number
+  backoff: BackoffPrescription
 }
 
-export interface AccessoryTemplate {
-  readonly name: string;
-  readonly sets: number;
-  readonly reps: string;
-  readonly optional?: boolean;
+/** Non-historical state copied into each history entry for a complete audit trail. */
+export interface LiftProgramStateSnapshot {
+  currentTopWeight: number
+  currentVolumeLevel: number
+  failureCheckpoints: FailureCheckpoint[]
+  nextDueDate: LocalDate
+  personalRecord: number | null
+  frequencyMode: DeadliftFrequencyMode | null
+  firstFailureDate: LocalDate | null
 }
 
-export interface TrainingDayTemplate {
-  readonly title: string;
-  readonly lifts: readonly LiftTemplate[];
-  readonly accessories: readonly AccessoryTemplate[];
+export interface WorkoutHistoryEntry {
+  id: string
+  actionSequence: number
+  actualResultDate: LocalDate
+  liftId: LiftId
+  liftDisplayName: string
+  result: WorkoutResult
+  failureCause: FailureCause | null
+
+  topWeight: number
+  volumeLevelUsed: number
+  backoffWeight: number | null
+  backoffSets: number
+  backoffReps: number
+  totalBackoffReps: number
+  topSingleCompleted: boolean | null
+  backoffWorkCompleted: boolean | null
+
+  checkpointStackBefore: FailureCheckpoint[]
+  checkpointStackAfter: FailureCheckpoint[]
+  checkpointCreated: FailureCheckpoint | null
+  checkpointReclaimed: FailureCheckpoint | null
+
+  previousDueDate: LocalDate
+  resultingNextDueDate: LocalDate
+  dueStatusAtResult: DueStatus
+  resultingNextWeight: number
+  personalRecordBefore: number | null
+  personalRecordAfter: number | null
+
+  deadliftFrequencyModeBefore: DeadliftFrequencyMode | null
+  deadliftFrequencyModeAfter: DeadliftFrequencyMode | null
+  triggeredDeadliftFrequencyTransition: boolean
+
+  stateBefore: LiftProgramStateSnapshot
+  stateAfter: LiftProgramStateSnapshot
 }
 
-export type WarmupStage = "starter" | "40%" | "55%" | "70%" | "80%" | "top";
-
-export interface WarmupRampSet {
-  stage: WarmupStage;
-  weight: number;
-  reps: number;
-  isTopSingle: boolean;
+export interface LiftState {
+  id: LiftId
+  displayName: string
+  currentTopWeight: number
+  currentVolumeLevel: number
+  failureCheckpoints: FailureCheckpoint[]
+  nextDueDate: LocalDate
+  personalRecord: number | null
+  history: WorkoutHistoryEntry[]
 }
 
-export interface GeneratedWarmupSet extends WarmupRampSet {
-  id: string;
-  kind: "warmup";
-  setNumber: number;
-  isTopSingle: false;
+export interface DeadliftState extends LiftState {
+  id: 'deadlift'
+  frequencyMode: DeadliftFrequencyMode
+  firstFailureDate: LocalDate | null
 }
 
-export interface GeneratedTopSingle {
-  id: string;
-  kind: "top";
-  setNumber: 1;
-  weight: number;
-  reps: 1;
-  percentage: number;
+export interface LiftStates {
+  backSquat: LiftState & { id: 'backSquat' }
+  benchPress: LiftState & { id: 'benchPress' }
+  deadlift: DeadliftState
 }
 
-export interface GeneratedBackoffSet {
-  id: string;
-  kind: "backoff";
-  setNumber: number;
-  weight: number;
-  reps: number;
+export interface StartingConfiguration {
+  startDate: LocalDate
+  startingWeights: Record<LiftId, number>
 }
 
-export interface GeneratedBackoffWork {
-  percentage: number;
-  weight: number;
-  reps: number;
-  sets: GeneratedBackoffSet[];
+export interface AppSettings {
+  allowEarlyWorkouts: boolean
 }
 
-export interface GeneratedMainLift {
-  lift: Lift;
-  name: string;
-  warmups: GeneratedWarmupSet[];
-  topSingle: GeneratedTopSingle;
-  backoff: GeneratedBackoffWork;
+export interface ArchivedLegacyHistoryEntry {
+  id: string
+  sourceLiftName: string
+  reason: 'zercherSquat' | 'unrecognizedLegacy'
+  original: unknown
 }
 
-export interface GeneratedAccessorySet {
-  id: string;
-  kind: "accessory";
-  setNumber: number;
-  reps: string;
+export interface MigrationNote {
+  id: string
+  message: string
 }
 
-export interface GeneratedAccessory {
-  name: string;
-  optional: boolean;
-  sets: GeneratedAccessorySet[];
+export interface AppStateSnapshot {
+  schemaVersion: typeof SCHEMA_VERSION
+  setupComplete: boolean
+  startingConfiguration: StartingConfiguration
+  lifts: LiftStates
+  settings: AppSettings
+  nextActionSequence: number
+  archivedLegacyHistory: ArchivedLegacyHistoryEntry[]
+  migrationNotes: MigrationNote[]
 }
 
-export interface GeneratedTrainingDay {
-  id: string;
-  dayNumber: number;
-  weekday: Weekday;
-  title: string;
-  lifts: GeneratedMainLift[];
-  accessories: GeneratedAccessory[];
-  coachingNote: string;
+export interface AppState extends AppStateSnapshot {
+  undoSnapshot: AppStateSnapshot | null
 }
 
-export interface WeeklyProgram {
-  version: 1;
-  unit: Unit;
-  trainingDays: TrainingDays;
-  preferredFirstDay: Weekday;
-  loadingIncrement: number;
-  lowerBodySport: boolean;
-  bodyWeight?: number;
-  bestSets: LiftRecord<BestSet>;
-  estimates: LiftRecord<StrengthEstimate>;
-  days: GeneratedTrainingDay[];
-  guidance: readonly string[];
-  sportNote?: string;
+export interface CreateAppStateOptions {
+  startDate?: LocalDate
+  startingWeights?: Partial<Record<LiftId, number>>
+  settings?: Partial<AppSettings>
+}
+
+export interface RecordWorkoutResultInput {
+  liftId: LiftId
+  result: WorkoutResult
+  actualResultDate: LocalDate
+  /** Optional failure detail. A completed result is always normalized to true. */
+  topSingleCompleted?: boolean
+  /** Optional failure detail. Null when no backoff work was prescribed. */
+  backoffWorkCompleted?: boolean
+  failureCause?: FailureCause
+}
+
+export interface WorkoutTransition {
+  state: AppState
+  historyEntry: WorkoutHistoryEntry
+}
+
+export interface HistoryFilters {
+  liftId?: LiftId
+  result?: WorkoutResult
+}
+
+export interface EditableFailureCheckpoint {
+  id?: string
+  weight: number
+  restoreVolumeLevel: number
+  failureDate: LocalDate
+}
+
+export interface LiftStateCorrection {
+  currentTopWeight?: number
+  currentVolumeLevel?: number
+  nextDueDate?: LocalDate
+  failureCheckpoints?: EditableFailureCheckpoint[]
+  frequencyMode?: DeadliftFrequencyMode
+  firstFailureDate?: LocalDate | null
+}
+
+export interface ResetLiftOptions {
+  dueDate?: LocalDate
+  startingWeight?: number
+  updateStartingConfiguration?: boolean
 }

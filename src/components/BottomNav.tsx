@@ -1,38 +1,35 @@
-import { Icon } from './Icon'
+import { Icon, type IconName } from './Icon'
 
-export type AppScreen = 'setup' | 'program' | 'about'
+export type AppScreen = 'today' | 'history' | 'settings'
 
-interface BottomNavProps {
+export interface BottomNavProps {
   active: AppScreen
-  hasProgram: boolean
   onChange: (screen: AppScreen) => void
 }
 
-const items: Array<{ id: AppScreen; label: string; icon: 'barbell' | 'program' | 'about' }> = [
-  { id: 'setup', label: 'Setup', icon: 'barbell' },
-  { id: 'program', label: 'Program', icon: 'program' },
-  { id: 'about', label: 'About', icon: 'about' },
+const NAV_ITEMS: ReadonlyArray<{ id: AppScreen; label: string; icon: IconName }> = [
+  { id: 'today', label: 'Today', icon: 'today' },
+  { id: 'history', label: 'History', icon: 'history' },
+  { id: 'settings', label: 'Settings', icon: 'settings' },
 ]
 
-export function BottomNav({ active, hasProgram, onChange }: BottomNavProps) {
+export function BottomNav({ active, onChange }: BottomNavProps) {
   return (
     <nav aria-label="Primary" className="bottom-nav">
       <div className="bottom-nav__inner">
-        {items.map((item) => {
+        {NAV_ITEMS.map((item) => {
           const isActive = item.id === active
-          const isDisabled = item.id === 'program' && !hasProgram
 
           return (
             <button
               aria-current={isActive ? 'page' : undefined}
-              className="bottom-nav__item"
-              disabled={isDisabled}
+              className={`bottom-nav__item${isActive ? ' bottom-nav__item--active' : ''}`}
               key={item.id}
               onClick={() => onChange(item.id)}
               type="button"
             >
-              <span className="bottom-nav__indicator" />
-              <Icon name={item.icon} size={27} />
+              <span aria-hidden="true" className="bottom-nav__indicator" />
+              <Icon name={item.icon} size={25} />
               <span>{item.label}</span>
             </button>
           )
