@@ -8,6 +8,7 @@ export default tseslint.config(
     ignores: ['dist/**', 'coverage/**', 'node_modules/**'],
   },
   js.configs.recommended,
+  { files: ['public/powerlevel/**/*.mjs'], languageOptions: { globals: globals.browser } },
   ...tseslint.configs.recommended,
   {
     files: ['src/**/*.{ts,tsx}', 'vite.config.ts'],

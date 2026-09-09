@@ -2,7 +2,7 @@
 
 Auto Bulgarian is a local-first progressive web app for Back Squat, Bench Press, and Deadlift. It gives the athlete one exact prescription per lift and advances the program from a simple **Completed** or **Failed / Incomplete** result.
 
-The app is fully static. There are no accounts, analytics, backend services, API keys, or paid dependencies. Program state, history, checkpoints, undo data, and settings stay in the browser and can be exported as JSON.
+The app is fully static. The core tracker requires no accounts, analytics, backend services, API keys, or paid dependencies. Optional Powerlevel pairing uses an encrypted history relay, as described below. Program state, history, checkpoints, undo data, and settings stay in the browser and can be exported as JSON.
 
 ## Training model
 
@@ -65,3 +65,7 @@ The workflow in `.github/workflows/pages.yml` tests, builds, and deploys `main` 
 Deployed app: <https://lordofblackwood.github.io/bulgarian-powerlifter-tracker/>
 
 Repository: <https://github.com/lordofblackwood/bulgarian-powerlifter-tracker>
+
+## Optional Powerlevel dashboard sync
+
+The Powerlevel dashboard sync section pairs this installed tracker with a separate dashboard using a private connection code. After pairing, normalized history is encrypted on this device and sent to the Powerlevel relay when records change, the tracker opens or the connection returns. Sync is optional; without pairing the app retains its original local-only behavior. Program state and progression are unchanged. Use one installed copy of this tracker per connection code.
