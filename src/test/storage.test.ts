@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  SCHEMA_VERSION,
   createInitialAppState,
   createUnconfiguredAppState,
   isAppState,
@@ -134,7 +135,7 @@ describe('current state persistence', () => {
     )
     const loadResult = loadLocalStateWithMetadata('2026-08-27', blocked)
     expect(loadResult.requiresRecovery).toBe(true)
-    expect(loadResult.unreadableStoredPayloads).toHaveLength(5)
+    expect(loadResult.unreadableStoredPayloads).toHaveLength(1 + LEGACY_STORAGE_KEYS.length)
   })
 
   it('erases current and fallback keys so legacy data cannot reappear after reset', () => {
@@ -158,7 +159,7 @@ describe('backup validation and preview', () => {
     const preview = createImportPreview(state)
 
     expect(preview).toMatchObject({
-      schemaVersion: 2,
+      schemaVersion: SCHEMA_VERSION,
       setupComplete: true,
       startDate: '2026-08-27',
       totalHistoryEntries: 3,
@@ -193,7 +194,7 @@ describe('backup validation and preview', () => {
     ['', 'empty'],
     ['{not json', 'valid JSON'],
     [JSON.stringify({ schemaVersion: 99 }), 'newer'],
-    [JSON.stringify({ schemaVersion: 2, setupComplete: true }), 'startingConfiguration'],
+    [JSON.stringify({ schemaVersion: SCHEMA_VERSION, setupComplete: true }), 'startingConfiguration'],
     [JSON.stringify({ hello: 'world' }), 'recognized'],
   ])('rejects an invalid backup safely: %s', (json, expectedMessage) => {
     const current = stateWithCompleteData()

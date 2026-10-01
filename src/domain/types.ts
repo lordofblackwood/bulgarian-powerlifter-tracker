@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 2 as const
+export const SCHEMA_VERSION = 3 as const
 
 export const LIFT_IDS = ['backSquat', 'benchPress', 'deadlift'] as const
 export type LiftId = (typeof LIFT_IDS)[number]
@@ -60,6 +60,8 @@ export interface LiftProgramStateSnapshot {
 }
 
 export interface WorkoutHistoryEntry {
+  /** 1: original ladder; 2: daily squat doubles and bench triples at level zero. */
+  prescriptionVersion: 1 | 2
   id: string
   actionSequence: number
   actualResultDate: LocalDate
@@ -150,6 +152,35 @@ export interface AppStateSnapshot {
   nextActionSequence: number
   archivedLegacyHistory: ArchivedLegacyHistoryEntry[]
   migrationNotes: MigrationNote[]
+  activeWorkout: ActiveWorkout | null
+  workoutSessions: WorkoutSession[]
+}
+
+export type WorkoutOutcome = WorkoutResult | 'skipped'
+
+export interface LoggedLift {
+  outcome: WorkoutOutcome
+  recordedDate: LocalDate
+  before: LiftState | DeadliftState
+  historyEntryId: string | null
+}
+
+export interface ActiveWorkout {
+  date: LocalDate
+  liftIds: LiftId[]
+  results: Partial<Record<LiftId, LoggedLift>>
+}
+
+export interface WorkoutSession {
+  id: string
+  startedDate: LocalDate
+  completedDate: LocalDate
+  results: Array<{
+    liftId: LiftId
+    outcome: WorkoutOutcome
+    recordedDate: LocalDate
+    prescription: WorkoutPrescription
+  }>
 }
 
 export interface AppState extends AppStateSnapshot {

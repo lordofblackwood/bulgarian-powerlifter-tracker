@@ -10,7 +10,7 @@ import {
   type LiftId,
   type WorkoutResult,
 } from './types'
-import { assertValidVolumeLevel, assertValidWeight, getBackoffPrescription } from './volume'
+import { assertValidVolumeLevel, assertValidWeight, getBackoffPrescription, getLegacyBackoffPrescription } from './volume'
 
 function assertRecord(value: unknown, field: string): asserts value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -144,7 +144,12 @@ function validateHistoryEntry(value: unknown, expectedLiftId: LiftId, field: str
   assertNonNegativeInteger(value.backoffSets, `${field}.backoffSets`)
   assertNonNegativeInteger(value.backoffReps, `${field}.backoffReps`)
   assertNonNegativeInteger(value.totalBackoffReps, `${field}.totalBackoffReps`)
-  const expectedBackoff = getBackoffPrescription(value.topWeight, value.volumeLevelUsed)
+  if (value.prescriptionVersion !== 1 && value.prescriptionVersion !== 2) {
+    throw new RangeError(`${field}.prescriptionVersion is invalid.`)
+  }
+  const expectedBackoff = value.prescriptionVersion === 1
+    ? getLegacyBackoffPrescription(value.topWeight, value.volumeLevelUsed)
+    : getBackoffPrescription(value.topWeight, value.volumeLevelUsed, expectedLiftId)
   if (
     value.backoffWeight !== expectedBackoff.weight ||
     value.backoffSets !== expectedBackoff.sets ||
@@ -246,6 +251,81 @@ function validateMigrationNotes(value: unknown): void {
   })
 }
 
+function validateWorkoutOutcome(value: unknown, field: string): void {
+  if (value !== 'completed' && value !== 'failed' && value !== 'skipped') {
+    throw new RangeError(`${field} is invalid.`)
+  }
+}
+
+function validateWorkoutSessions(value: unknown, field: string): void {
+  if (!Array.isArray(value)) throw new TypeError(`${field} must be an array.`)
+  const ids = new Set<string>()
+  value.forEach((session, index) => {
+    const path = `${field}[${index}]`
+    assertRecord(session, path)
+    assertNonEmptyString(session.id, `${path}.id`)
+    if (ids.has(session.id)) throw new RangeError(`${path}.id must be unique.`)
+    ids.add(session.id)
+    assertLocalDate(session.startedDate, `${path}.startedDate`)
+    assertLocalDate(session.completedDate, `${path}.completedDate`)
+    if (!Array.isArray(session.results) || session.results.length === 0) {
+      throw new TypeError(`${path}.results must contain logged lifts.`)
+    }
+    const lifts = new Set<LiftId>()
+    session.results.forEach((result, resultIndex) => {
+      const resultPath = `${path}.results[${resultIndex}]`
+      assertRecord(result, resultPath)
+      assertLiftId(result.liftId, `${resultPath}.liftId`)
+      if (lifts.has(result.liftId)) throw new RangeError(`${resultPath}.liftId must be unique.`)
+      lifts.add(result.liftId)
+      validateWorkoutOutcome(result.outcome, `${resultPath}.outcome`)
+      assertLocalDate(result.recordedDate, `${resultPath}.recordedDate`)
+      const prescription = result.prescription
+      assertRecord(prescription, `${resultPath}.prescription`)
+      assertValidWeight(prescription.topWeight)
+      assertValidVolumeLevel(prescription.volumeLevel)
+      const expected = getBackoffPrescription(prescription.topWeight, prescription.volumeLevel, result.liftId)
+      assertRecord(prescription.backoff, `${resultPath}.prescription.backoff`)
+      if (prescription.topSets !== 1 || prescription.topReps !== 1 ||
+          prescription.backoff.weight !== expected.weight || prescription.backoff.sets !== expected.sets ||
+          prescription.backoff.reps !== expected.reps || prescription.backoff.totalReps !== expected.totalReps) {
+        throw new RangeError(`${resultPath} has an invalid prescription.`)
+      }
+    })
+  })
+}
+
+function validateActiveWorkout(value: unknown, lifts: Record<string, unknown>, field: string): void {
+  if (value === null) return
+  assertRecord(value, field)
+  assertLocalDate(value.date, `${field}.date`)
+  if (!Array.isArray(value.liftIds) || value.liftIds.length === 0) {
+    throw new TypeError(`${field}.liftIds must contain lifts.`)
+  }
+  const ids = value.liftIds
+  ids.forEach(id => assertLiftId(id, `${field}.liftIds`))
+  if (new Set(ids).size !== ids.length) throw new RangeError(`${field}.liftIds must be unique.`)
+  assertRecord(value.results, `${field}.results`)
+  for (const [id, result] of Object.entries(value.results)) {
+    assertLiftId(id, `${field}.results key`)
+    if (!ids.includes(id)) throw new RangeError(`${field} has a result for an excluded lift.`)
+    assertRecord(result, `${field}.results.${id}`)
+    validateWorkoutOutcome(result.outcome, `${field}.results.${id}.outcome`)
+    assertLocalDate(result.recordedDate, `${field}.results.${id}.recordedDate`)
+    validateLift(result.before, id, `${field}.results.${id}.before`)
+    if (result.outcome === 'skipped') {
+      if (result.historyEntryId !== null) throw new RangeError(`${field} skipped lifts cannot have progression history.`)
+    } else {
+      assertNonEmptyString(result.historyEntryId, `${field}.results.${id}.historyEntryId`)
+      const current = lifts[id] as { history: Array<{ id: string; result: string }> }
+      const entry = current.history.at(-1)
+      if (entry?.id !== result.historyEntryId || entry.result !== result.outcome) {
+        throw new RangeError(`${field} result does not match the lift's latest history entry.`)
+      }
+    }
+  }
+}
+
 function validateStateCore(value: unknown, field: string): asserts value is AppStateSnapshot {
   assertRecord(value, field)
   if (value.schemaVersion !== SCHEMA_VERSION) {
@@ -287,6 +367,8 @@ function validateStateCore(value: unknown, field: string): asserts value is AppS
   if (sequences.some((sequence) => sequence >= nextActionSequence)) {
     throw new RangeError(`${field}.nextActionSequence must exceed every history sequence.`)
   }
+  validateActiveWorkout(value.activeWorkout, lifts, `${field}.activeWorkout`)
+  validateWorkoutSessions(value.workoutSessions, `${field}.workoutSessions`)
 }
 
 export function validateAppState(value: unknown): asserts value is AppState {

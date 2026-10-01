@@ -11,8 +11,8 @@ const promptStyle = {
   maxWidth: '30rem',
   marginInline: 'auto',
   padding: '1rem',
-  color: '#f8fafc',
-  background: '#12171c',
+  color: 'var(--text)',
+  background: 'var(--surface)',
   border: '1px solid #475569',
   borderRadius: '1rem',
   boxShadow: '0 1rem 3rem rgb(0 0 0 / 35%)',
@@ -28,7 +28,7 @@ const actionRowStyle = {
 const buttonStyle = {
   minHeight: '44px',
   padding: '0.65rem 1rem',
-  color: '#f8fafc',
+  color: 'var(--text)',
   background: 'transparent',
   border: '1px solid #64748b',
   borderRadius: '0.7rem',
@@ -39,9 +39,9 @@ const buttonStyle = {
 
 const primaryButtonStyle = {
   ...buttonStyle,
-  color: '#0b0f14',
-  background: '#c8ff43',
-  borderColor: '#c8ff43',
+  color: 'var(--accent-ink)',
+  background: 'var(--accent)',
+  borderColor: 'var(--accent)',
 } satisfies CSSProperties
 
 export function PwaPrompt() {

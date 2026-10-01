@@ -1,4 +1,4 @@
-import type { BackoffPrescription, LiftState, WorkoutPrescription } from './types'
+import type { BackoffPrescription, LiftId, LiftState, WorkoutPrescription } from './types'
 
 export const MINIMUM_WEIGHT = 45
 export const SUCCESS_INCREMENT = 10
@@ -19,7 +19,8 @@ export function assertValidVolumeLevel(
   }
 }
 
-export function getBackoffPrescription(
+/** The original ladder is retained to validate workouts recorded before the update. */
+export function getLegacyBackoffPrescription(
   topWeight: number,
   volumeLevel: number,
 ): BackoffPrescription {
@@ -40,12 +41,33 @@ export function getBackoffPrescription(
   }
 }
 
+export function getBackoffPrescription(
+  topWeight: number,
+  volumeLevel: number,
+  liftId: LiftId,
+): BackoffPrescription {
+  assertValidWeight(topWeight, 'Top weight')
+  assertValidVolumeLevel(volumeLevel)
+
+  if (liftId === 'deadlift') return getLegacyBackoffPrescription(topWeight, volumeLevel)
+
+  const sets = (volumeLevel % 3) + 1
+  const reps = Math.floor(volumeLevel / 3) + (liftId === 'backSquat' ? 2 : 3)
+  return {
+    // Use the top single assigned for this workout, rounded down to loadable plates.
+    weight: Math.max(MINIMUM_WEIGHT, Math.floor((topWeight * 0.85) / 5) * 5),
+    sets,
+    reps,
+    totalReps: sets * reps,
+  }
+}
+
 export function getLiftPrescription(lift: LiftState): WorkoutPrescription {
   return {
     topWeight: lift.currentTopWeight,
     topSets: 1,
     topReps: 1,
     volumeLevel: lift.currentVolumeLevel,
-    backoff: getBackoffPrescription(lift.currentTopWeight, lift.currentVolumeLevel),
+    backoff: getBackoffPrescription(lift.currentTopWeight, lift.currentVolumeLevel, lift.id),
   }
 }

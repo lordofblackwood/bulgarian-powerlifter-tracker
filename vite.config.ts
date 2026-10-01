@@ -31,8 +31,8 @@ export default defineConfig({
         start_url: base,
         scope: base,
         display: 'standalone',
-        background_color: '#0b0d0c',
-        theme_color: '#0b0d0c',
+        background_color: '#101114',
+        theme_color: '#101114',
         categories: ['fitness', 'sports'],
         icons: [
           {

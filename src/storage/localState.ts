@@ -17,6 +17,7 @@ export const CURRENT_STORAGE_KEY = `auto-bulgarian:state:v${SCHEMA_VERSION}`
 
 /** Keys used by prerelease builds and by the replaced weekly-planner application. */
 export const LEGACY_STORAGE_KEYS = [
+  'auto-bulgarian:state:v2',
   'auto-bulgarian:state:v1',
   'auto-bulgarian:v1',
   'auto-bulgarian',

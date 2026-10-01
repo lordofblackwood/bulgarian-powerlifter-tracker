@@ -13,7 +13,10 @@ import {
   getLiftPrescription,
   resetLift,
   todayLocalDate,
-  transitionWorkoutResult,
+  logWorkoutLift,
+  undoWorkoutLift,
+  resetWorkoutLog,
+  completeWorkout,
   undoLastWorkout,
   type AppState,
   type LiftId,
@@ -173,7 +176,7 @@ function AppHeader({ online, today }: { online: boolean; today: LocalDate }) {
       <div className="app-header__meta">
         <time className="app-header__date" dateTime={today}>{readableDate(today)}</time>
         <span aria-hidden="true">·</span>
-        <span className="local-status">{online ? 'Local-first' : 'Offline'}</span>
+        <span className="local-status">{online ? 'On this device' : 'Offline'}</span>
       </div>
     </header>
   )
@@ -275,6 +278,8 @@ function ImportConfirmation({
       <dl className="import-preview-list">
         <div><dt>Program start</dt><dd>{readableDate(pending.state.startingConfiguration.startDate)}</dd></div>
         <div><dt>Workout history</dt><dd>{historyCount} results</dd></div>
+        <div><dt>Completed workouts</dt><dd>{pending.state.workoutSessions.length}</dd></div>
+        <div><dt>Current workout</dt><dd>{pending.state.activeWorkout ? `${Object.keys(pending.state.activeWorkout.results).length} lifts logged` : 'None'}</dd></div>
         <div><dt>Failure checkpoints</dt><dd>{checkpointCount}</dd></div>
         <div><dt>Deadlift frequency</dt><dd>{pending.state.lifts.deadlift.frequencyMode === 'dailyUntilFirstFailure' ? 'Daily until first failure' : 'Every 3 days'}</dd></div>
         <div><dt>Undo snapshot</dt><dd>{pending.state.undoSnapshot ? 'Included' : 'None'}</dd></div>
@@ -304,20 +309,22 @@ function ImportConfirmation({
 function GlobalUndoButton({
   disabled,
   onUndo,
+  reopensSession,
 }: {
   disabled: boolean
   onUndo: () => void
+  reopensSession: boolean
 }) {
   return (
     <button
-      aria-label="Undo the last workout action"
+      aria-label={reopensSession ? 'Reopen last workout' : 'Undo the last workout action'}
       className="undo-button global-undo-button"
       disabled={disabled}
       onClick={onUndo}
       type="button"
     >
       <Icon name="undo" size={20} />
-      Undo last workout
+      {reopensSession ? 'Reopen last workout' : 'Undo last workout'}
     </button>
   )
 }
@@ -332,6 +339,7 @@ export default function App() {
   const [screen, setScreen] = useState<AppScreen>('today')
   const [toast, setToast] = useState('')
   const [isBusy, setIsBusy] = useState(false)
+  const [resetLogOpen, setResetLogOpen] = useState(false)
   const [pendingImport, setPendingImport] = useState<PendingImport | null>(null)
   const [storageIssue, setStorageIssue] = useState<StorageIssue | null>(() =>
     initialLoad.requiresRecovery ? { kind: 'load', loadResult: initialLoad } : null,
@@ -389,20 +397,58 @@ export default function App() {
   const recordResult = (input: RecordWorkoutResultInput) => {
     if (actionLockRef.current) return
     try {
-      const transition = transitionWorkoutResult(stateRef.current, input)
-      commitState(transition.state)
-      setToast(nextWorkoutMessage(transition, today))
+      const next = logWorkoutLift(stateRef.current, input)
+      commitState(next)
+      const historyEntry = next.lifts[input.liftId].history.at(-1)!
+      setToast(nextWorkoutMessage({ state: next, historyEntry }, today))
       brieflyLockActions()
     } catch (error) {
       setToast(error instanceof Error ? error.message : 'Could not record that result.')
     }
   }
 
+  const skipLift = (liftId: LiftId) => {
+    if (actionLockRef.current) return
+    try {
+      commitState(logWorkoutLift(stateRef.current, { liftId, result: 'skipped', actualResultDate: today }))
+      setToast('Skipped. Your weight, volume, and schedule are unchanged.')
+      brieflyLockActions()
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Could not skip the lift.')
+    }
+  }
+
+  const undoLift = (liftId: LiftId) => {
+    if (actionLockRef.current) return
+    commitState(undoWorkoutLift(stateRef.current, liftId))
+    setToast('Lift result undone. Its previous prescription is restored.')
+    brieflyLockActions()
+  }
+
+  const finishWorkout = () => {
+    if (actionLockRef.current) return
+    try {
+      commitState(completeWorkout(stateRef.current, today))
+      setScreen('history')
+      setToast('Workout completed and saved.')
+      brieflyLockActions()
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : 'Could not complete the workout.')
+    }
+  }
+
+  const resetLog = () => {
+    commitState(resetWorkoutLog(stateRef.current))
+    setResetLogOpen(false)
+    setToast('Workout log reset. Its progression changes were undone.')
+  }
+
   const undoWorkout = () => {
     if (actionLockRef.current || stateRef.current.undoSnapshot === null) return
     const next = undoLastWorkout(stateRef.current)
     commitState(next)
-    setToast('Last workout action undone. The previous prescription and schedule are restored.')
+    setScreen('today')
+    setToast(next.activeWorkout ? 'Workout reopened. Use Undo on a lift to change its result.' : 'Last workout action undone. The previous prescription and schedule are restored.')
     brieflyLockActions()
   }
 
@@ -565,6 +611,7 @@ export default function App() {
   return (
     <div className={`app-shell${appState.setupComplete ? ' app-shell--configured' : ''}`}>
       <AppHeader online={online} today={today} />
+      {appState.setupComplete ? <BottomNav active={screen} onChange={setScreen} /> : null}
 
       {storageIssue ? (
         <StorageSafetyNotice
@@ -589,6 +636,10 @@ export default function App() {
           <TodayScreen
             isBusy={isBusy}
             onRecordResult={recordResult}
+            onSkip={skipLift}
+            onUndoLift={undoLift}
+            onComplete={finishWorkout}
+            onResetLog={() => setResetLogOpen(true)}
             state={appState}
             today={today}
           />
@@ -611,12 +662,23 @@ export default function App() {
 
       {appState.setupComplete ? (
         <GlobalUndoButton
-          disabled={isBusy || !canUndoLastWorkout(appState)}
+          disabled={isBusy || appState.activeWorkout !== null || !canUndoLastWorkout(appState)}
           onUndo={undoWorkout}
+          reopensSession={Boolean(appState.undoSnapshot?.activeWorkout)}
         />
       ) : null}
-      {appState.setupComplete ? <BottomNav active={screen} onChange={setScreen} /> : null}
       <PwaPrompt />
+
+      {resetLogOpen ? (
+        <ModalDialog ariaLabelledBy="reset-log-heading" ariaDescribedBy="reset-log-description" className="modal-panel" onDismiss={() => setResetLogOpen(false)}>
+          <h2 id="reset-log-heading">Reset this workout?</h2>
+          <p id="reset-log-description">This clears the current log and undoes its weight, volume, and schedule changes. Completed workouts are kept.</p>
+          <div className="modal-actions">
+            <button className="outline-button" data-modal-initial-focus onClick={() => setResetLogOpen(false)} type="button">Keep workout</button>
+            <button className="danger-button" onClick={resetLog} type="button">Reset log</button>
+          </div>
+        </ModalDialog>
+      ) : null}
 
       {pendingImport ? (
         <ImportConfirmation

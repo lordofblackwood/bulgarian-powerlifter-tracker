@@ -1,5 +1,3 @@
-import { Icon, type IconName } from './Icon'
-
 export type AppScreen = 'today' | 'history' | 'settings'
 
 export interface BottomNavProps {
@@ -7,10 +5,10 @@ export interface BottomNavProps {
   onChange: (screen: AppScreen) => void
 }
 
-const NAV_ITEMS: ReadonlyArray<{ id: AppScreen; label: string; icon: IconName }> = [
-  { id: 'today', label: 'Today', icon: 'today' },
-  { id: 'history', label: 'History', icon: 'history' },
-  { id: 'settings', label: 'Settings', icon: 'settings' },
+const NAV_ITEMS: ReadonlyArray<{ id: AppScreen; label: string }> = [
+  { id: 'today', label: 'Today' },
+  { id: 'history', label: 'History' },
+  { id: 'settings', label: 'Settings' },
 ]
 
 export function BottomNav({ active, onChange }: BottomNavProps) {
@@ -29,7 +27,6 @@ export function BottomNav({ active, onChange }: BottomNavProps) {
               type="button"
             >
               <span aria-hidden="true" className="bottom-nav__indicator" />
-              <Icon name={item.icon} size={25} />
               <span>{item.label}</span>
             </button>
           )

@@ -6,6 +6,7 @@ import {
   correctLiftState,
   createInitialAppState,
   getHighestUnresolvedCheckpoint,
+  getLiftPrescription,
   getNextCheckpoint,
   recordWorkoutResult,
   transitionWorkoutResult,
@@ -55,6 +56,23 @@ function completeTo(
 }
 
 describe('success and failure transitions', () => {
+  it.each(['backSquat', 'benchPress'] as const)(
+    'advances %s through three sets and resets to one higher-rep set after failure', (liftId) => {
+      let state = configuredState(500, 0, liftId)
+      const initialReps = liftId === 'backSquat' ? 2 : 3
+      for (const [level, sets, reps] of [
+        [0, 1, initialReps], [1, 2, initialReps], [2, 3, initialReps], [3, 1, initialReps + 1],
+      ]) {
+        expect(getLiftPrescription(state.lifts[liftId])).toMatchObject({
+          topWeight: 500 - level * 50,
+          volumeLevel: level,
+          backoff: { sets, reps },
+        })
+        if (level < 3) state = result(state, liftId, 'failed', addLocalCalendarDays('2026-08-27', level))
+      }
+    },
+  )
+
   it('adds exactly 10 lb on success and updates the PR only for overall completion', () => {
     const start = configuredState(300)
     const failed = result(start, 'backSquat', 'failed', '2026-08-27')
@@ -106,9 +124,9 @@ describe('success and failure transitions', () => {
     expect(backoffFailure.historyEntry).toMatchObject({
       topSingleCompleted: true,
       backoffWorkCompleted: false,
-      backoffWeight: 250,
-      backoffSets: 2,
-      backoffReps: 1,
+      backoffWeight: 255,
+      backoffSets: 3,
+      backoffReps: 2,
     })
   })
 
@@ -139,8 +157,8 @@ describe('success and failure transitions', () => {
       topSingleCompleted: true,
       backoffWorkCompleted: true,
     })).toThrow(RangeError)
-    expect(() => transitionWorkoutResult(configuredState(300), {
-      liftId: 'backSquat',
+    expect(() => transitionWorkoutResult(configuredState(300, 0, 'deadlift'), {
+      liftId: 'deadlift',
       result: 'failed',
       actualResultDate: '2026-08-27',
       topSingleCompleted: true,
@@ -188,6 +206,7 @@ describe('failure checkpoint stack', () => {
 
     state = result(state, 'backSquat', 'completed', '2026-09-02')
     expect(state.lifts.backSquat).toMatchObject({ currentTopWeight: 510, currentVolumeLevel: 0 })
+    expect(getLiftPrescription(state.lifts.backSquat).backoff).toMatchObject({ sets: 1, reps: 2 })
     expect(state.lifts.backSquat.failureCheckpoints).toEqual([])
     expect(state.lifts.backSquat.history.at(-1)?.checkpointReclaimed?.weight).toBe(500)
   })

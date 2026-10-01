@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Icon } from '../components/Icon'
 import {
   LIFT_IDS,
+  LIFT_DISPLAY_NAMES,
   getCombinedHistory,
   type AppState,
   type DeadliftFrequencyMode,
@@ -239,7 +240,7 @@ export function HistoryScreen({ state }: HistoryScreenProps) {
     () => getCombinedHistory(state, {
       ...(liftFilter === 'all' ? {} : { liftId: liftFilter }),
       ...(resultFilter === 'all' ? {} : { result: resultFilter }),
-    }),
+    }).filter(entry => !Object.values(state.activeWorkout?.results ?? {}).some(result => result.historyEntryId === entry.id)),
     [liftFilter, resultFilter, state],
   )
 
@@ -251,6 +252,35 @@ export function HistoryScreen({ state }: HistoryScreenProps) {
           <p className="screen-subheading">Every result and program transition, most recent first.</p>
         </div>
       </header>
+
+      {state.workoutSessions.length > 0 ? (
+        <section aria-label="Completed workouts" className="completed-workouts">
+          <h2>Completed workouts</h2>
+          {state.workoutSessions.map(session => (
+            <article className="session-card" key={session.id}>
+              <div className="session-card__heading">
+                <h3>{readableDate(session.completedDate)}</h3>
+                <span>{session.results.length} lifts logged</span>
+              </div>
+              <ul>
+                {session.results.map(result => (
+                  <li key={result.liftId}>
+                    <span><strong>{LIFT_DISPLAY_NAMES[result.liftId]}</strong><small>
+                      {formatWeight(result.prescription.topWeight)} lb × 1
+                      {result.prescription.backoff.weight !== null
+                        ? ` · Backoff ${result.prescription.backoff.sets}×${result.prescription.backoff.reps} at ${formatWeight(result.prescription.backoff.weight)} lb`
+                        : ''}
+                    </small></span>
+                    <span className={`session-result session-result--${result.outcome}`}>
+                      {result.outcome === 'completed' ? 'Done' : result.outcome === 'failed' ? 'Failed' : 'Skipped'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </article>
+          ))}
+        </section>
+      ) : null}
 
       <section aria-labelledby="personal-records-heading" className="personal-records">
         <div className="section-heading-with-icon">

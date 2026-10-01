@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Icon } from '../components/Icon'
 import {
   LIFT_IDS,
+  canCompleteWorkout,
+  workoutLiftIds,
   getDueStatus,
   getHighestUnresolvedCheckpoint,
   getLiftPrescription,
@@ -11,6 +13,7 @@ import {
   type FailureCause,
   type LiftId,
   type LiftState,
+  type LoggedLift,
   type LocalDate,
   type RecordWorkoutResultInput,
   type WorkoutPrescription,
@@ -21,6 +24,10 @@ export interface TodayScreenProps {
   today: LocalDate
   isBusy?: boolean
   onRecordResult: (input: RecordWorkoutResultInput) => void
+  onSkip: (liftId: LiftId) => void
+  onUndoLift: (liftId: LiftId) => void
+  onComplete: () => void
+  onResetLog: () => void
 }
 
 type FailureDetailChoice = FailureCause | 'notSpecified'
@@ -29,9 +36,14 @@ interface LiftCardProps {
   isBusy: boolean
   isEarlyExpanded: boolean
   lift: LiftState
+  logged?: LoggedLift
+  included: boolean
+  allowEarly: boolean
   onOpenFailureDetails: (liftId: LiftId) => void
   onRecordResult: (input: RecordWorkoutResultInput) => void
   onToggleEarly: (liftId: LiftId) => void
+  onSkip: (liftId: LiftId) => void
+  onUndoLift: (liftId: LiftId) => void
   status: DueStatus
   today: LocalDate
 }
@@ -47,12 +59,6 @@ const DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
   day: 'numeric',
   year: 'numeric',
 })
-
-const DUE_STATUS_PRIORITY: Record<DueStatus, number> = {
-  overdue: 0,
-  due: 1,
-  notDue: 2,
-}
 
 function readableDate(value: LocalDate): string {
   const year = Number(value.slice(0, 4))
@@ -87,7 +93,7 @@ function Prescription({ compact = false, lift, prescription }: PrescriptionProps
   return (
     <div className={`prescription${compact ? ' prescription--compact' : ''}`}>
       <div className="prescription__top">
-        <span className="prescription__label">{compact ? 'Next top single' : 'Top single'}</span>
+        <span className="prescription__label">{compact ? 'Next single' : 'Top single'}</span>
         <p className="prescription__weight">
           <strong>{formatWeight(prescription.topWeight)}</strong>
           <span>lb</span>
@@ -120,9 +126,9 @@ function Prescription({ compact = false, lift, prescription }: PrescriptionProps
             <dd>{formatWeight(checkpoint.weight)} lb at Level {checkpoint.restoreVolumeLevel}</dd>
           </div>
         ) : null}
-        {highest ? (
+        {highest && highest.id !== checkpoint?.id ? (
           <div>
-            <dt>Highest unresolved failed weight</dt>
+            <dt>Highest checkpoint</dt>
             <dd>{formatWeight(highest.weight)} lb at Level {highest.restoreVolumeLevel}</dd>
           </div>
         ) : null}
@@ -143,6 +149,7 @@ function WorkoutActions({
   liftName,
   onOpenFailureDetails,
   onRecordResult,
+  onSkip,
   today,
 }: {
   disabled: boolean
@@ -150,6 +157,7 @@ function WorkoutActions({
   liftName: string
   onOpenFailureDetails: (liftId: LiftId) => void
   onRecordResult: (input: RecordWorkoutResultInput) => void
+  onSkip: (liftId: LiftId) => void
   today: LocalDate
 }) {
   return (
@@ -167,7 +175,7 @@ function WorkoutActions({
           type="button"
         >
           <Icon name="check" size={24} />
-          Completed
+          Done
         </button>
         <button
           aria-label={`${liftName}: Failed or incomplete`}
@@ -181,8 +189,9 @@ function WorkoutActions({
           type="button"
         >
           <Icon name="x" size={24} />
-          Failed / Incomplete
+          Failed
         </button>
+        <button aria-label={`${liftName}: Skip`} className="result-button result-button--skip" disabled={disabled} onClick={() => onSkip(liftId)} type="button">Skip</button>
       </div>
       <button
         aria-label={`${liftName}: Record failure with optional details`}
@@ -191,7 +200,7 @@ function WorkoutActions({
         onClick={() => onOpenFailureDetails(liftId)}
         type="button"
       >
-        Record failure with optional details
+        Add failure details
       </button>
     </div>
   )
@@ -201,15 +210,21 @@ function LiftCard({
   isBusy,
   isEarlyExpanded,
   lift,
+  logged,
+  included,
+  allowEarly,
   onOpenFailureDetails,
   onRecordResult,
   onToggleEarly,
+  onSkip,
+  onUndoLift,
   status,
   today,
 }: LiftCardProps) {
   const prescription = getLiftPrescription(lift)
-  const isActionable = status !== 'notDue' || isEarlyExpanded
-  const compact = status === 'notDue' && !isEarlyExpanded
+  const loggedBackoff = logged ? getLiftPrescription(logged.before).backoff : null
+  const isActionable = included || isEarlyExpanded
+  const compact = Boolean(logged) || (status === 'notDue' && !isEarlyExpanded)
   const headingId = `${lift.id}-card-heading`
 
   return (
@@ -230,16 +245,28 @@ function LiftCard({
 
       <Prescription compact={compact} lift={lift} prescription={prescription} />
 
-      {isActionable ? (
+      {logged ? (
+        <div className={`logged-state logged-state--${logged.outcome}`}>
+          <span>
+            {logged.outcome === 'completed' ? '✓ Done' : logged.outcome === 'failed' ? '✗ Failed' : '— Skipped'}
+            {' · '}{formatWeight(logged.before.currentTopWeight)} lb × 1
+            {loggedBackoff?.weight != null ? (
+              <small>Backoff: {loggedBackoff.sets}×{loggedBackoff.reps} at {loggedBackoff.weight} lb</small>
+            ) : null}
+          </span>
+          <button aria-label={`${lift.displayName}: Undo result`} className="link-button" disabled={isBusy} onClick={() => onUndoLift(lift.id)} type="button">Undo</button>
+        </div>
+      ) : isActionable ? (
         <WorkoutActions
           disabled={isBusy}
           liftId={lift.id}
           liftName={lift.displayName}
           onOpenFailureDetails={onOpenFailureDetails}
           onRecordResult={onRecordResult}
+          onSkip={onSkip}
           today={today}
         />
-      ) : (
+      ) : allowEarly ? (
         <button
           aria-label={`${lift.displayName}: Record an early workout`}
           className="secondary-button early-workout-button"
@@ -249,7 +276,7 @@ function LiftCard({
         >
           Record an early workout
         </button>
-      )}
+      ) : null}
 
       {status === 'notDue' && isEarlyExpanded ? (
         <button
@@ -271,6 +298,10 @@ export function TodayScreen({
   today,
   isBusy = false,
   onRecordResult,
+  onSkip,
+  onUndoLift,
+  onComplete,
+  onResetLog,
 }: TodayScreenProps) {
   const [earlyLiftId, setEarlyLiftId] = useState<LiftId | null>(null)
   const [failureLiftId, setFailureLiftId] = useState<LiftId | null>(null)
@@ -294,19 +325,16 @@ export function TodayScreen({
   const selectedFailurePrescription = selectedFailureLift
     ? getLiftPrescription(selectedFailureLift)
     : null
+  const includedIds = workoutLiftIds(state, today)
+  const loggedCount = Object.keys(state.activeWorkout?.results ?? {}).length
   const liftCards = LIFT_IDS
-    .map((liftId, liftOrder) => {
+    .map((liftId) => {
       const lift = state.lifts[liftId]
       return {
         lift,
-        liftOrder,
         status: getDueStatus(lift.nextDueDate, today),
       }
     })
-    .sort((left, right) =>
-      DUE_STATUS_PRIORITY[left.status] - DUE_STATUS_PRIORITY[right.status] ||
-      left.liftOrder - right.liftOrder,
-    )
 
   const openFailureDetails = (liftId: LiftId) => {
     setFailureDetail('notSpecified')
@@ -352,11 +380,22 @@ export function TodayScreen({
     <section aria-labelledby="today-heading" className="today-screen">
       <header className="screen-header today-header">
         <div>
-          <time className="today-date" dateTime={today}>{readableDate(today)}</time>
+          <time className="today-date" dateTime={state.activeWorkout?.date ?? today}>{readableDate(state.activeWorkout?.date ?? today)}</time>
           <h1 className="screen-heading" id="today-heading">Today</h1>
-          <p className="screen-subheading">Perform the prescription, then record the result.</p>
+          <p className="screen-subheading">Log each lift, then complete your workout.</p>
         </div>
       </header>
+
+      <section aria-label="Workout progress" className="workout-summary">
+        <div>
+          <p className="workout-summary__count" aria-live="polite">{loggedCount}/{includedIds.length}</p>
+          <p className="workout-summary__label">{includedIds.length ? 'lifts logged' : 'No lifts due. Your next prescriptions are below.'}</p>
+        </div>
+        <div className="workout-summary__actions">
+          <button className="primary-button" disabled={isBusy || !canCompleteWorkout(state)} onClick={onComplete} type="button">Complete workout</button>
+          <button className="outline-button" disabled={isBusy || !state.activeWorkout} onClick={onResetLog} type="button">Reset log</button>
+        </div>
+      </section>
 
       <div className="today-lifts">
         {liftCards.map(({ lift, status }) => (
@@ -365,8 +404,13 @@ export function TodayScreen({
             isEarlyExpanded={earlyLiftId === lift.id}
             key={lift.id}
             lift={lift}
+            logged={state.activeWorkout?.results[lift.id]}
+            included={includedIds.includes(lift.id)}
+            allowEarly={state.settings.allowEarlyWorkouts}
             onOpenFailureDetails={openFailureDetails}
             onRecordResult={recordAndCollapse}
+            onSkip={onSkip}
+            onUndoLift={onUndoLift}
             onToggleEarly={(id) => setEarlyLiftId((current) => current === id ? null : id)}
             status={status}
             today={today}

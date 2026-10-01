@@ -59,6 +59,8 @@ export function createAppStateSnapshot(state: AppState): AppStateSnapshot {
     nextActionSequence,
     archivedLegacyHistory,
     migrationNotes,
+    activeWorkout,
+    workoutSessions,
   } = state
 
   return cloneJsonValue({
@@ -70,6 +72,8 @@ export function createAppStateSnapshot(state: AppState): AppStateSnapshot {
     nextActionSequence,
     archivedLegacyHistory,
     migrationNotes,
+    activeWorkout,
+    workoutSessions,
   })
 }
 
@@ -137,6 +141,8 @@ function createState(options: CreateAppStateOptions, setupComplete: boolean): Ap
     nextActionSequence: 1,
     archivedLegacyHistory: [],
     migrationNotes: [],
+    activeWorkout: null,
+    workoutSessions: [],
     undoSnapshot: null,
   }
 }
@@ -393,6 +399,7 @@ export function transitionWorkoutResult(
 
   const historyEntry: WorkoutHistoryEntry = {
     id: `workout-${state.nextActionSequence}`,
+    prescriptionVersion: 2,
     actionSequence: state.nextActionSequence,
     actualResultDate: input.actualResultDate,
     liftId: input.liftId,
@@ -506,6 +513,7 @@ export function correctLiftState(
   liftId: LiftId,
   correction: LiftStateCorrection,
 ): AppState {
+  if (state.activeWorkout) throw new RangeError('Complete or reset the current workout before correcting a lift.')
   if (!LIFT_IDS.includes(liftId)) throw new RangeError('Lift is invalid.')
   const previous = state.lifts[liftId]
   const currentTopWeight = correction.currentTopWeight ?? previous.currentTopWeight
@@ -569,6 +577,7 @@ export function resetLift(
   liftId: LiftId,
   options: ResetLiftOptions = {},
 ): AppState {
+  if (state.activeWorkout) throw new RangeError('Complete or reset the current workout before resetting a lift.')
   if (!LIFT_IDS.includes(liftId)) throw new RangeError('Lift is invalid.')
   const startingWeight = options.startingWeight
     ?? state.startingConfiguration.startingWeights[liftId]

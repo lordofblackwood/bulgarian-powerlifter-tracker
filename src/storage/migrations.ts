@@ -3,7 +3,7 @@ import {
   LIFT_DISPLAY_NAMES,
   SCHEMA_VERSION,
   createAppStateSnapshot,
-  getBackoffPrescription,
+  getLegacyBackoffPrescription,
   getDueStatus,
   isAppState,
   isLocalDate,
@@ -146,6 +146,8 @@ function createBaseState(today: LocalDate): AppState {
     nextActionSequence: 1,
     archivedLegacyHistory: [],
     migrationNotes: [],
+    activeWorkout: null,
+    workoutSessions: [],
     undoSnapshot: null,
   }
 }
@@ -404,7 +406,7 @@ function parseHistoryEntry(
     return null
   }
 
-  const computedBackoff = getBackoffPrescription(topWeight, volumeLevelUsed)
+  const computedBackoff = getLegacyBackoffPrescription(topWeight, volumeLevelUsed)
   const backoffWeight = computedBackoff.weight
   const backoffSets = computedBackoff.sets
   const backoffReps = computedBackoff.reps
@@ -513,6 +515,7 @@ function parseHistoryEntry(
 
   return {
     id: nonEmptyString(value.id) ?? nextHistoryId(context, expectedLiftId),
+    prescriptionVersion: 1,
     actionSequence,
     actualResultDate,
     liftId: expectedLiftId,
@@ -1030,6 +1033,10 @@ function migrateLegacyUndo(
     ? (firstDefined(value, ['state', 'previousState', 'snapshot']) ?? value)
     : value
   if (!isRecord(candidate) || !isRecord(candidate.lifts)) return null
+  if (candidate.schemaVersion === 2) {
+    const result = migrateV2State({ ...candidate, undoSnapshot: null })
+    return result ? snapshotOf(result.state) : null
+  }
   if (candidate.schemaVersion === SCHEMA_VERSION) {
     const possibleState = hasOwn(candidate, 'undoSnapshot')
       ? candidate
@@ -1256,16 +1263,42 @@ function migrateWeeklyPlannerV1(
   }
 }
 
-/**
- * Migrates recognized pre-v2 payloads. Current-v2 validation deliberately lives in
- * the persistence layer so a corrupt current backup is rejected rather than
- * silently "fixed" as legacy data.
- */
+/** Upgrade v2 without recalculating history, checkpoints, or the undo snapshot. */
+function migrateV2State(value: UnknownRecord): StateMigrationResult | null {
+  const state = jsonSafeCopy(value)
+  if (!isRecord(state)) return null
+
+  const upgradeSnapshot = (snapshot: UnknownRecord): boolean => {
+    if (snapshot.schemaVersion !== 2 || !isRecord(snapshot.lifts)) return false
+    snapshot.schemaVersion = SCHEMA_VERSION
+    snapshot.activeWorkout = null
+    snapshot.workoutSessions = []
+    for (const liftId of ['backSquat', 'benchPress', 'deadlift']) {
+      const lift = snapshot.lifts[liftId]
+      if (!isRecord(lift) || !Array.isArray(lift.history)) return false
+      for (const entry of lift.history) {
+        if (!isRecord(entry)) return false
+        entry.prescriptionVersion = 1
+      }
+    }
+    return true
+  }
+
+  if (!upgradeSnapshot(state)) return null
+  if (state.undoSnapshot !== null) {
+    if (!isRecord(state.undoSnapshot) || !upgradeSnapshot(state.undoSnapshot)) return null
+  }
+  if (!isAppState(state)) return null
+  return { state, sourceSchemaVersion: 2, warnings: [] }
+}
+
+/** Current-schema corruption is rejected by the persistence layer before migration. */
 export function migrateLegacyState(
   value: unknown,
   today: LocalDate,
 ): StateMigrationResult | null {
   if (!isRecord(value)) return null
+  if (value.schemaVersion === 2) return migrateV2State(value)
   if (looksLikeWeeklyPlannerV1(value)) return migrateWeeklyPlannerV1(value, today)
   return migrateLegacyAppState(value, today, true)
 }
