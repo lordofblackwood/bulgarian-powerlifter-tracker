@@ -1,5 +1,5 @@
 export const SOURCE_KEYS = {
-  bulgarian: "auto-bulgarian:state:v2",
+  bulgarian: "auto-bulgarian:state:v3",
   accessory: "accessory-lift-tracker-v1",
 };
 export const SOURCE_NAMES = {
@@ -11,6 +11,12 @@ export const LIFTS = {
   benchPress: "Bench Press",
   deadlift: "Deadlift",
 };
+export function readSourceState(source, storage) {
+  const raw = storage.getItem(SOURCE_KEYS[source]);
+  return raw ?? (source === "bulgarian"
+    ? storage.getItem("auto-bulgarian:state:v2")
+    : null);
+}
 export function localDate(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
@@ -41,8 +47,13 @@ export function normalizeHistory(source, raw) {
   const events = [];
   if (source === "bulgarian") {
     check(
-      value.schemaVersion === 2 && value.lifts,
+      [2, 3].includes(value.schemaVersion) && value.lifts,
       "Update Auto Bulgarian before connecting it.",
+    );
+    const pendingIds = new Set(
+      value.schemaVersion === 3
+        ? Object.values(value.activeWorkout?.results ?? {}).map(result => result.historyEntryId)
+        : [],
     );
     for (const [lift, name] of Object.entries(LIFTS)) {
       check(
@@ -58,6 +69,7 @@ export function normalizeHistory(source, raw) {
             ["completed", "failed"].includes(h.result),
           "An Auto Bulgarian record is invalid.",
         );
+        if (pendingIds.has(h.id)) return;
         events.push({
           id: `bulgarian:${lift}:${h.id}`,
           source,

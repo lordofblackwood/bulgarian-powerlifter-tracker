@@ -1,4 +1,4 @@
-import { normalizeHistory, SOURCE_KEYS } from "./history.mjs";
+import { normalizeHistory, readSourceState, SOURCE_KEYS } from "./history.mjs";
 import { PAIRING_KEY, cleanCode, putHistory } from "./sync.mjs";
 const source = document.querySelector(
   'meta[name="powerlevel-source"]',
@@ -42,7 +42,7 @@ if (source && SOURCE_KEYS[source]) {
       return;
     let raw;
     try {
-      raw = localStorage.getItem(SOURCE_KEYS[source]);
+      raw = readSourceState(source, localStorage);
     } catch {
       update(
         "Storage is unavailable. Your workout remains in the tracker.",
