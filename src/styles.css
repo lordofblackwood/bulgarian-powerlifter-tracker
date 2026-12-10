@@ -656,6 +656,21 @@ button:not(:disabled):active {
   overflow-wrap: anywhere;
 }
 
+.plate-guide {
+  grid-column: 1 / -1;
+  font-size: .9rem;
+}
+
+.plate-guide summary {
+  cursor: pointer;
+  padding: 12px 0;
+  font-weight: 700;
+}
+
+.plate-guide p {
+  margin: 4px 0 8px;
+}
+
 .prescription--compact {
   grid-template-columns: minmax(110px, .8fr) minmax(0, 1.2fr);
   align-items: start;

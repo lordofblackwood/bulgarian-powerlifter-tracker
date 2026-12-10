@@ -84,6 +84,22 @@ function statusLabel(status: DueStatus, dueDate: LocalDate): string {
   return `Next due ${readableDate(dueDate)}`
 }
 
+function platesPerSide(total: number): string {
+  if (total === 45) return 'Empty bar'
+  let remaining = (total - 45) / 2
+  if (total % 5 !== 0) return `${remaining} lb per side (requires other plate sizes)`
+
+  const plates: string[] = []
+  for (const size of [45, 35, 25, 10, 5, 2.5]) {
+    const count = Math.floor(remaining / size)
+    if (count > 0) {
+      plates.push(`${count} × ${size} lb`)
+      remaining -= count * size
+    }
+  }
+  return plates.join(' + ')
+}
+
 function Prescription({ compact = false, lift, prescription }: PrescriptionProps) {
   const checkpoint = getNextCheckpoint(lift)
   const highest = getHighestUnresolvedCheckpoint(lift)
@@ -139,6 +155,14 @@ function Prescription({ compact = false, lift, prescription }: PrescriptionProps
           </div>
         ) : null}
       </dl>
+      <details className="plate-guide">
+        <summary>Plates per side</summary>
+        <p>Using a 45 lb bar and 45, 35, 25, 10, 5 and 2.5 lb plates.</p>
+        <p><strong>Top single ({prescription.topWeight} lb)</strong> · {platesPerSide(prescription.topWeight)}</p>
+        {backoff.weight !== null && (
+          <p><strong>Backoff ({backoff.weight} lb)</strong> · {platesPerSide(backoff.weight)}</p>
+        )}
+      </details>
     </div>
   )
 }
