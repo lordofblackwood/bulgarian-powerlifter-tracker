@@ -663,7 +663,9 @@ button:not(:disabled):active {
 
 .plate-guide summary {
   cursor: pointer;
-  padding: 12px 0;
+  min-height: 48px;
+  padding: 14px 0;
+  line-height: 1.4;
   font-weight: 700;
 }
 
