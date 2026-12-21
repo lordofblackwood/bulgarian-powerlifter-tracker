@@ -84,20 +84,45 @@ function statusLabel(status: DueStatus, dueDate: LocalDate): string {
   return `Next due ${readableDate(dueDate)}`
 }
 
-function platesPerSide(total: number): string {
-  if (total === 45) return 'Empty bar'
-  let remaining = (total - 45) / 2
-  if (total % 5 !== 0) return `${remaining} lb per side (requires other plate sizes)`
+const PLATE_SIZES = [45, 35, 25, 10, 5, 2.5]
 
-  const plates: string[] = []
-  for (const size of [45, 35, 25, 10, 5, 2.5]) {
+function plateCounts(total: number): number[] | null {
+  if (total % 5 !== 0) return null
+  let remaining = (total - 45) / 2
+  return PLATE_SIZES.map(size => {
     const count = Math.floor(remaining / size)
-    if (count > 0) {
-      plates.push(`${count} × ${size} lb`)
-      remaining -= count * size
-    }
-  }
-  return plates.join(' + ')
+    remaining -= count * size
+    return count
+  })
+}
+
+function plateList(counts: number[], unloading = false): string {
+  const groups = counts.flatMap((count, index) =>
+    count > 0 ? [`${count} × ${PLATE_SIZES[index]} lb`] : [],
+  )
+  return (unloading ? groups.reverse() : groups).join(' + ')
+}
+
+function platesPerSide(total: number): string {
+  const counts = plateCounts(total)
+  if (!counts) return `${(total - 45) / 2} lb per side (requires other plate sizes)`
+  return plateList(counts) || 'Empty bar'
+}
+
+function backoffChange(top: number, backoff: number): string {
+  if (top === backoff) return 'Keep the bar as loaded.'
+  const from = plateCounts(top)
+  const to = plateCounts(backoff)
+  if (!from || !to) return `Reduce the load by ${(top - backoff) / 2} lb per side.`
+
+  // Only the matching innermost plates can stay in place during the change.
+  const firstChange = from.findIndex((count, index) => count !== to[index])
+  const kept = from.map((count, index) =>
+    index < firstChange ? count : index === firstChange ? Math.min(count, to[index]) : 0,
+  )
+  const remove = plateList(from.map((count, index) => count - kept[index]), true)
+  const add = plateList(to.map((count, index) => count - kept[index]))
+  return [remove && `Remove ${remove}.`, add && `Add ${add}.`].filter(Boolean).join(' ')
 }
 
 function Prescription({ compact = false, lift, prescription }: PrescriptionProps) {
@@ -160,7 +185,10 @@ function Prescription({ compact = false, lift, prescription }: PrescriptionProps
         <p>Using a 45 lb bar and 45, 35, 25, 10, 5 and 2.5 lb plates.</p>
         <p><strong>Top single ({prescription.topWeight} lb)</strong> · {platesPerSide(prescription.topWeight)}</p>
         {backoff.weight !== null && (
-          <p><strong>Backoff ({backoff.weight} lb)</strong> · {platesPerSide(backoff.weight)}</p>
+          <>
+            <p><strong>Backoff ({backoff.weight} lb)</strong> · {platesPerSide(backoff.weight)}</p>
+            <p><strong>Change per side</strong> · {backoffChange(prescription.topWeight, backoff.weight)}</p>
+          </>
         )}
       </details>
     </div>
