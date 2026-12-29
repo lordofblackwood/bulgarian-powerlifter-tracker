@@ -1535,6 +1535,48 @@ button:not(:disabled):active {
   }
 }
 
+/* Keep fractional records and their units together on narrow screens. */
+@media (max-width: 44rem) {
+  .personal-records__grid {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 10px;
+  }
+
+  .pr-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+    padding: 10px 0;
+  }
+
+  .pr-card + .pr-card {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .pr-card h3 {
+    min-height: 0;
+    font-size: .78rem;
+  }
+
+  .pr-card p {
+    min-height: 0;
+    margin: 0 0 0 auto;
+    text-align: right;
+  }
+
+  .pr-card strong {
+    font-size: 1.5rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pr-card__empty {
+    font-size: .8rem;
+  }
+}
+
 @media (max-width: 520px) {
   .screen-header,
   .screen-title-row,
