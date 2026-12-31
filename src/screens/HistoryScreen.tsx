@@ -18,7 +18,7 @@ export interface HistoryScreenProps {
 }
 
 type LiftFilter = LiftId | 'all'
-type ResultFilter = WorkoutResult | 'all'
+type ResultFilter = WorkoutResult | 'all' | 'pr'
 
 const DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
   month: 'short',
@@ -239,8 +239,13 @@ export function HistoryScreen({ state }: HistoryScreenProps) {
   const entries = useMemo(
     () => getCombinedHistory(state, {
       ...(liftFilter === 'all' ? {} : { liftId: liftFilter }),
-      ...(resultFilter === 'all' ? {} : { result: resultFilter }),
-    }).filter(entry => !Object.values(state.activeWorkout?.results ?? {}).some(result => result.historyEntryId === entry.id)),
+      ...(resultFilter === 'completed' || resultFilter === 'failed' ? { result: resultFilter } : {}),
+    })
+      .filter(entry => resultFilter !== 'pr' || (
+        entry.personalRecordAfter !== null &&
+        (entry.personalRecordBefore === null || entry.personalRecordAfter > entry.personalRecordBefore)
+      ))
+      .filter(entry => !Object.values(state.activeWorkout?.results ?? {}).some(result => result.historyEntryId === entry.id)),
     [liftFilter, resultFilter, state],
   )
 
@@ -337,6 +342,7 @@ export function HistoryScreen({ state }: HistoryScreenProps) {
               <option value="all">All results</option>
               <option value="completed">Completed</option>
               <option value="failed">Failed / Incomplete</option>
+              <option value="pr">New personal records</option>
             </select>
           </label>
         </div>
